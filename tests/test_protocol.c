@@ -1,3 +1,4 @@
+#include <math.h>
 #include <string.h>
 
 #include "svb/pose_protocol.h"
@@ -171,6 +172,47 @@ static void test_pong_time_sync(void **state)
     assert_memory_equal(buf, want, n);
 }
 
+static void test_display_info(void **state)
+{
+    (void)state;
+    svb_datagram d;
+    decode_vector("display_info", &d);
+    assert_int_equal(d.packet_number, 44);
+    assert_int_equal(d.count, 1);
+    assert_int_equal(d.packets[0].type, SVB_PKT_EXT_DISPLAY_INFO);
+    const svb_display_info *di = &d.packets[0].u.display_info;
+    assert_int_equal(di->width, 2400);
+    assert_int_equal(di->height, 1080);
+    assert_true(di->refresh_hz == 60.0f);
+    assert_true(di->ipd_m == 0.0625f);
+    assert_true(di->tan_left == 1.25f && di->tan_right == 1.0f);
+    assert_true(di->tan_up == 1.5f && di->tan_down == 1.5f);
+
+    uint8_t want[SVB_MAX_DATAGRAM], buf[SVB_MAX_DATAGRAM];
+    const size_t want_n = svb_test_vector("display_info", want, sizeof want);
+    svb_bundle_writer w;
+    svb_bundle_begin(&w, buf, sizeof buf, 44);
+    svb_bundle_add_display_info(&w, di);
+    size_t n = 0;
+    assert_int_equal(svb_bundle_end(&w, &n), SVB_OK);
+    assert_int_equal(n, want_n);
+    assert_memory_equal(buf, want, n);
+
+    /* Implausible values are rejected as malformed. */
+    svb_display_info bad = *di;
+    bad.width = 2401; /* odd: eyes would not split evenly */
+    assert_false(svb_display_info_valid(&bad));
+    bad = *di;
+    bad.ipd_m = NAN;
+    assert_false(svb_display_info_valid(&bad));
+    svb_bundle_begin(&w, buf, sizeof buf, 45);
+    bad = *di;
+    bad.refresh_hz = 1000.0f;
+    svb_bundle_add_display_info(&w, &bad);
+    assert_int_equal(svb_bundle_end(&w, &n), SVB_OK);
+    assert_int_equal(svb_proto_decode(buf, n, &d), SVB_ERR_PROTOCOL);
+}
+
 static void test_small_packets(void **state)
 {
     (void)state;
@@ -273,6 +315,7 @@ int main(void)
         cmocka_unit_test(test_pose_bundle),
         cmocka_unit_test(test_pose_bundle_writer_matches_vector),
         cmocka_unit_test(test_pong_time_sync),
+        cmocka_unit_test(test_display_info),
         cmocka_unit_test(test_small_packets),
         cmocka_unit_test(test_rotation_variants),
         cmocka_unit_test(test_malformed),

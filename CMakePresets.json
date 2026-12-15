@@ -46,6 +46,7 @@
         "CMAKE_BUILD_TYPE": "Debug",
         "CMAKE_C_COMPILER": "clang",
         "SVB_BUILD_FUZZERS": "ON",
+        "SVB_BUILD_DRIVER": "OFF",
         "SVB_SANITIZE": "ON"
       }
     }

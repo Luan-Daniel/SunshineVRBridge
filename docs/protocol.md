@@ -90,11 +90,36 @@ Nested bundles and handshakes inside bundles are rejected.
 |---|---|---|---|
 | 0x564D0001 | POSE_TIMESTAMP | client → bridge | v0 |
 | 0x564D0002 | TIME_SYNC | client → bridge | v0 |
-| 0x564D0003 | DISPLAY_INFO | client → bridge | v1 (reserved) |
+| 0x564D0003 | DISPLAY_INFO | client → bridge | v1 |
 | 0x564D0004 | POSITION_FEEDBACK | bridge → client | v2 (reserved) |
 
 Extensions only travel inside normal bundles (type 100): compact bundles (type 101) carry
 1-byte types.
+
+### DISPLAY_INFO (v1)
+
+What the phone shows, so the SteamVR driver can match it. 28-byte body:
+
+| Field | Type | Meaning |
+|---|---|---|
+| width | u16 | stream width in pixels, both eyes side by side (even) |
+| height | u16 | stream height in pixels |
+| refresh_hz | f32 | display refresh rate |
+| ipd_m | f32 | lens / eye distance in metres |
+| tan_left | f32 | left eye: tangent of the half angle to the outer edge |
+| tan_right | f32 | left eye: tangent of the half angle to the inner (nose) edge |
+| tan_up | f32 | tangent of the half angle up |
+| tan_down | f32 | tangent of the half angle down |
+
+All tangents are positive; the right eye mirrors left and right. The bridge rejects the
+bundle as malformed if a value is out of range: sizes 64–8192, refresh 20–500 Hz, IPD
+0.04–0.09 m, tangents 0.1–10.
+
+The client sends it once a second in any bundle (a pose bundle is fine) and again when
+something changes. The bridge copies it into the shared memory; the driver reads it when
+SteamVR starts the HMD (SteamVR cannot change the render size of a running HMD) and it
+overrides the size, refresh, IPD and FOV in the driver settings. The driver's FOV is
+symmetric for now: it takes the wider of the two horizontal (and vertical) sides.
 
 ## Test vectors
 
@@ -114,3 +139,4 @@ Extensions only travel inside normal bundles (type 100): compact bundles (type 1
 | `rotation_owotrack` | type 1, number 7, x = y = z = w = 0.5 |
 | `rotation_and_accel` | type 23, number 9, sensor 0, quaternion (0, 0, 0.7071, 0.7071) as x, y, z, w, acceleration (1.0, 0, −2.0) |
 | `user_action_reset_yaw` | type 21, number 10, action 3 |
+| `display_info` | number 44: DISPLAY_INFO 2400 × 1080, 60 Hz, IPD 0.0625, tangents 1.25, 1.0, 1.5, 1.5 |

@@ -36,3 +36,19 @@ if(NOT WIN32)
     find_package(Threads REQUIRED)
     target_link_libraries(test_shared_pose PRIVATE Threads::Threads)
 endif()
+
+# OpenVR driver: C core always, the built module when it is enabled.
+add_executable(test_driver_core test_driver_core.c)
+target_link_libraries(test_driver_core PRIVATE svb_testutil svbdcore)
+svb_target_defaults(test_driver_core)
+add_test(NAME test_driver_core COMMAND test_driver_core)
+
+if(SVB_BUILD_DRIVER)
+    add_executable(test_driver_load test_driver_load.c)
+    target_link_libraries(test_driver_load PRIVATE svb_testutil ${CMAKE_DL_LIBS})
+    target_compile_definitions(test_driver_load PRIVATE
+        SVB_DRIVER_PATH="$<TARGET_FILE:driver_sunshinevr>")
+    add_dependencies(test_driver_load driver_sunshinevr)
+    svb_target_defaults(test_driver_load)
+    add_test(NAME test_driver_load COMMAND test_driver_load)
+endif()

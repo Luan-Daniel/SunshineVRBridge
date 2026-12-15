@@ -62,7 +62,7 @@ static int setup(void **state)
     static fixture f;
     memset(&f, 0, sizeof f);
     f.rec.last_source = -1;
-    const svb_session_callbacks cb = {&f.rec, rec_send, rec_pose, rec_recenter, rec_source};
+    const svb_session_callbacks cb = {&f.rec, rec_send, rec_pose, rec_recenter, rec_source, NULL};
     svb_session_init(&f.s, &cb, 1000, 10000, 0);
     *state = &f;
     return 0;

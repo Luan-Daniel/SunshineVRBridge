@@ -261,6 +261,11 @@ void svb_session_on_datagram(svb_session *s, const svb_addr *from, const uint8_t
             }
             break;
         }
+        case SVB_PKT_EXT_DISPLAY_INFO:
+            if ((s->active == idx || s->active < 0) && s->cb.display) {
+                s->cb.display(s->cb.ctx, idx, &p->u.display_info);
+            }
+            break;
         case SVB_PKT_USER_ACTION:
             if ((p->u.user_action == SVB_ACTION_RESET_YAW ||
                  p->u.user_action == SVB_ACTION_RESET_FULL) &&

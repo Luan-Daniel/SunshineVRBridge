@@ -133,3 +133,49 @@ int64_t svb_shared_heartbeat(const svb_shared_block *b, bool *source_active)
     }
     return (int64_t)svb_load_acquire_u64(&b->heartbeat_us);
 }
+
+void svb_shared_write_display(svb_shared_block *b, const svb_display_state *d)
+{
+    svb_shared_display *e = &b->display;
+    const uint32_t seq = e->seq;
+    svb_store_release_u32(&e->seq, seq + 1);
+    svb_fence_release();
+    volatile svb_shared_display *ve = e;
+    ve->width = d->width;
+    ve->height = d->height;
+    ve->refresh_hz = d->refresh_hz;
+    ve->ipd_m = d->ipd_m;
+    for (int i = 0; i < 4; i++) {
+        ve->fov_tan[i] = d->fov_tan[i];
+    }
+    svb_store_release_u32(&e->seq, seq + 2);
+}
+
+bool svb_shared_read_display(const svb_shared_block *b, svb_display_state *out)
+{
+    const svb_shared_display *e = &b->display;
+    for (int attempt = 0; attempt < READ_RETRIES; attempt++) {
+        const uint32_t s1 = svb_load_acquire_u32(&e->seq);
+        if (s1 == 0) {
+            return false;
+        }
+        if (s1 & 1u) {
+            continue;
+        }
+        const volatile svb_shared_display *ve = e;
+        svb_display_state d;
+        d.width = ve->width;
+        d.height = ve->height;
+        d.refresh_hz = ve->refresh_hz;
+        d.ipd_m = ve->ipd_m;
+        for (int i = 0; i < 4; i++) {
+            d.fov_tan[i] = ve->fov_tan[i];
+        }
+        svb_fence_acquire();
+        if (svb_load_acquire_u32(&e->seq) == s1) {
+            *out = d;
+            return true;
+        }
+    }
+    return false;
+}

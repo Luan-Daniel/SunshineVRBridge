@@ -116,6 +116,19 @@ void svb_shared_mark_closed(svb_shared_block *b);
 /* Bridge heartbeat time and whether a pose source is active. */
 int64_t svb_shared_heartbeat(const svb_shared_block *b, bool *source_active);
 
+/* Display data (DISPLAY_INFO from the client). seq = 0 means none yet. */
+typedef struct svb_display_state {
+    uint32_t width;
+    uint32_t height;
+    float refresh_hz;
+    float ipd_m;
+    float fov_tan[4];
+} svb_display_state;
+
+void svb_shared_write_display(svb_shared_block *b, const svb_display_state *d);
+/* False if the client never sent display info or the read kept racing. */
+bool svb_shared_read_display(const svb_shared_block *b, svb_display_state *out);
+
 /* True if the block has the expected magic, version and size. */
 bool svb_shared_valid(const svb_shared_block *b);
 /* Newest pose. False if none was written or the read kept racing the writer. */

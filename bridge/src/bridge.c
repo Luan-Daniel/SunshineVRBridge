@@ -59,6 +59,39 @@ static void cb_source_changed(void *ctx, int client_index)
     }
 }
 
+static bool same_display(const svb_display_state *a, const svb_display_state *b)
+{
+    bool same = a->width == b->width && a->height == b->height && a->refresh_hz == b->refresh_hz &&
+                a->ipd_m == b->ipd_m;
+    for (int i = 0; i < 4; i++) {
+        same = same && a->fov_tan[i] == b->fov_tan[i];
+    }
+    return same;
+}
+
+static void cb_display(void *ctx, int client_index, const svb_display_info *di)
+{
+    svb_bridge *b = ctx;
+    if (!b->shm_open) {
+        return;
+    }
+    svb_display_state cur;
+    const bool had = svb_shared_read_display(b->shm.block, &cur);
+    const svb_display_state d = {di->width,
+                                 di->height,
+                                 di->refresh_hz,
+                                 di->ipd_m,
+                                 {di->tan_left, di->tan_right, di->tan_up, di->tan_down}};
+    if (had && same_display(&cur, &d)) {
+        return; /* clients repeat it; only log changes */
+    }
+    svb_shared_write_display(b->shm.block, &d);
+    SVB_INFO("display from %s: %ux%u @ %.1f Hz, ipd %.1f mm, fov tan l%.2f r%.2f u%.2f d%.2f",
+             b->session.clients[client_index].name, (unsigned)d.width, (unsigned)d.height,
+             (double)d.refresh_hz, (double)d.ipd_m * 1000.0, (double)d.fov_tan[0],
+             (double)d.fov_tan[1], (double)d.fov_tan[2], (double)d.fov_tan[3]);
+}
+
 /* ---- Lifecycle ---------------------------------------------------------- */
 
 svb_status svb_bridge_init(svb_bridge *b, const svb_config *cfg, volatile sig_atomic_t *stop_flag)
@@ -115,7 +148,8 @@ svb_status svb_bridge_init(svb_bridge *b, const svb_config *cfg, volatile sig_at
 
     svb_orientation_init(&b->orient, cfg->world, cfg->mount);
     svb_pose_tracker_init(&b->tracker, &cfg->tracker);
-    const svb_session_callbacks cb = {b, cb_send, cb_pose, cb_recenter, cb_source_changed};
+    const svb_session_callbacks cb = {b,           cb_send,           cb_pose,
+                                      cb_recenter, cb_source_changed, cb_display};
     svb_session_init(&b->session, &cb, cfg->source_timeout_ms, cfg->client_forget_ms,
                      (uint8_t)cfg->sensor_id);
     return SVB_OK;

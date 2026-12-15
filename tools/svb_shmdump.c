@@ -44,6 +44,13 @@ int main(int argc, char **argv)
             } else {
                 printf("no pose yet\n");
             }
+            svb_display_state d;
+            if (svb_shared_read_display(shm.block, &d)) {
+                printf("  display %ux%u @ %.1f Hz, ipd %.1f mm, tan l%.2f r%.2f u%.2f d%.2f\n",
+                       (unsigned)d.width, (unsigned)d.height, (double)d.refresh_hz,
+                       (double)d.ipd_m * 1000.0, (double)d.fov_tan[0], (double)d.fov_tan[1],
+                       (double)d.fov_tan[2], (double)d.fov_tan[3]);
+            }
         }
         svb_clock_sleep_ms(500);
     }

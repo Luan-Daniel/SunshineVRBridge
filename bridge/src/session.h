@@ -43,6 +43,8 @@ typedef struct svb_session_callbacks {
     void (*pose)(void *ctx, const svb_pose_sample *sample);
     void (*recenter)(void *ctx, int client_index);
     void (*source_changed)(void *ctx, int client_index); /* -1: none */
+    /* DISPLAY_INFO from the active client. */
+    void (*display)(void *ctx, int client_index, const svb_display_info *di);
 } svb_session_callbacks;
 
 typedef struct svb_client {
