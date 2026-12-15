@@ -1,0 +1,10 @@
+if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
+    message(FATAL_ERROR "SVB_BUILD_FUZZERS needs clang (libFuzzer)")
+endif()
+
+foreach(f fuzz_protocol fuzz_session fuzz_pose_mark)
+    add_executable(${f} ${f}.c)
+    target_link_libraries(${f} PRIVATE svbbridge)
+    target_compile_options(${f} PRIVATE -fsanitize=fuzzer,address,undefined)
+    target_link_options(${f} PRIVATE -fsanitize=fuzzer,address,undefined)
+endforeach()

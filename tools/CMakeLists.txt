@@ -1,0 +1,9 @@
+# Client simulator: speaks protocol v0 like moonshineVRmod, for testing the
+# bridge without a phone.
+add_executable(svb_simclient svb_simclient.c ${PROJECT_SOURCE_DIR}/bridge/src/net.c)
+target_include_directories(svb_simclient PRIVATE ${PROJECT_SOURCE_DIR}/bridge/src)
+target_link_libraries(svb_simclient PRIVATE svb::core)
+if(WIN32)
+    target_link_libraries(svb_simclient PRIVATE ws2_32)
+endif()
+svb_target_defaults(svb_simclient)

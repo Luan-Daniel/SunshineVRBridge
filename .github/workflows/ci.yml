@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build clang clang-format clang-tidy libclang-rt-18-dev
+      - name: Set up vcpkg
+        run: |
+          git clone https://github.com/microsoft/vcpkg.git "$RUNNER_TEMP/vcpkg"
+          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          echo "VCPKG_ROOT=$RUNNER_TEMP/vcpkg" >> "$GITHUB_ENV"
+      - name: Format check
+        run: clang-format --dry-run --Werror $(git ls-files '*.c' '*.h')
+      - name: Configure (debug, sanitizers)
+        run: cmake --preset linux-debug
+      - name: Build
+        run: cmake --build --preset linux-debug
+      - name: Test
+        run: ctest --preset linux-debug
+      - name: clang-tidy
+        run: clang-tidy -p build/linux-debug --warnings-as-errors='*' core/src/*.c bridge/src/*.c driver/posemark/main.c driver/posemark/pgm.c tools/*.c
+      - name: Fuzz (smoke, 60 s each)
+        run: |
+          cmake --preset linux-fuzz -DSVB_BUILD_TESTS=OFF
+          cmake --build --preset linux-fuzz
+          for f in fuzz_protocol fuzz_session fuzz_pose_mark; do
+            build/linux-fuzz/fuzz/$f -max_total_time=60
+          done
+
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up vcpkg
+        shell: pwsh
+        run: |
+          git clone https://github.com/microsoft/vcpkg.git "$env:RUNNER_TEMP\vcpkg"
+          & "$env:RUNNER_TEMP\vcpkg\bootstrap-vcpkg.bat" -disableMetrics
+          "VCPKG_ROOT=$env:RUNNER_TEMP\vcpkg" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Configure
+        run: cmake --preset windows-msvc
+      - name: Build
+        run: cmake --build --preset windows-msvc-debug
+      - name: Test
+        run: ctest --preset windows-msvc
+      - name: Build release
+        run: cmake --build --preset windows-msvc-release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sunshinevrbridge-windows
+          path: |
+            build/windows-msvc/bridge/Release/sunshinevrbridge.exe
+            build/windows-msvc/driver/Release/svb_posemark.exe
+            build/windows-msvc/tools/Release/svb_simclient.exe
+            config/sunshinevrbridge.ini

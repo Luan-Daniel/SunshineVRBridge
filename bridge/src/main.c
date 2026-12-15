@@ -1,0 +1,192 @@
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+#include "bridge.h"
+#include "config.h"
+#include "log.h"
+#include "net.h"
+#include "svb/version.h"
+
+static volatile sig_atomic_t g_stop = 0;
+
+#ifdef _WIN32
+static BOOL WINAPI on_console_event(DWORD type)
+{
+    (void)type;
+    g_stop = 1;
+    return TRUE;
+}
+#else
+static void on_signal(int sig)
+{
+    (void)sig;
+    g_stop = 1;
+}
+#endif
+
+static void install_stop_handlers(void)
+{
+#ifdef _WIN32
+    SetConsoleCtrlHandler(on_console_event, TRUE);
+#else
+    signal(SIGINT, on_signal);
+    signal(SIGTERM, on_signal);
+#endif
+}
+
+static void usage(FILE *f)
+{
+    fprintf(f,
+            "sunshineVRbridge %s\n"
+            "\n"
+            "Usage:\n"
+            "  sunshinevrbridge [--config FILE] [--log-level LEVEL]   run the bridge\n"
+            "  sunshinevrbridge --recenter [--config FILE]            recenter a running bridge\n"
+            "  sunshinevrbridge --stop [--config FILE]                stop a running bridge\n"
+            "  sunshinevrbridge --status [--config FILE]              print the bridge status\n"
+            "  sunshinevrbridge --print-config                        print the default config\n"
+            "  sunshinevrbridge --version | --help\n",
+            SVB_VERSION_STRING);
+}
+
+static void print_default_config(void)
+{
+    svb_config c;
+    svb_config_defaults(&c);
+    printf("; sunshineVRbridge configuration (defaults)\n"
+           "[network]\n"
+           "bind_address = %s\n"
+           "listen_port = %u\n"
+           "; loopback port for --recenter/--stop/--status, 0 disables\n"
+           "control_port = %u\n"
+           "\n"
+           "[source]\n"
+           "; switch to another client after this much silence\n"
+           "timeout_ms = %d\n"
+           "; forget a client after this much silence\n"
+           "forget_ms = %d\n"
+           "sensor_id = %d\n"
+           "\n"
+           "[orientation]\n"
+           "; enu (Android rotation vector, OwoTrack) or y_up\n"
+           "world = enu\n"
+           "; landscape_left, landscape_right or portrait\n"
+           "mount = landscape_left\n"
+           "\n"
+           "[opentrack]\n"
+           "enabled = true\n"
+           "host = %s\n"
+           "port = %u\n"
+           "invert_yaw = false\n"
+           "invert_pitch = false\n"
+           "invert_roll = false\n"
+           "\n"
+           "[log]\n"
+           "; debug, info, warn, error or off\n"
+           "level = info\n"
+           "file =\n"
+           "stats_interval_s = %d\n",
+           c.bind_address, (unsigned)c.listen_port, (unsigned)c.control_port, c.source_timeout_ms,
+           c.client_forget_ms, c.sensor_id, c.opentrack_host, (unsigned)c.opentrack_port,
+           c.stats_interval_s);
+}
+
+typedef enum mode { MODE_RUN, MODE_COMMAND } mode;
+
+int main(int argc, char **argv)
+{
+    const char *config_path = NULL;
+    const char *log_level = NULL;
+    const char *command = NULL;
+    mode m = MODE_RUN;
+
+    for (int i = 1; i < argc; i++) {
+        const char *a = argv[i];
+        if ((strcmp(a, "--config") == 0 || strcmp(a, "-c") == 0) && i + 1 < argc) {
+            config_path = argv[++i];
+        } else if (strcmp(a, "--log-level") == 0 && i + 1 < argc) {
+            log_level = argv[++i];
+        } else if (strcmp(a, "--recenter") == 0) {
+            m = MODE_COMMAND;
+            command = SVB_CMD_RECENTER;
+        } else if (strcmp(a, "--stop") == 0) {
+            m = MODE_COMMAND;
+            command = SVB_CMD_QUIT;
+        } else if (strcmp(a, "--status") == 0) {
+            m = MODE_COMMAND;
+            command = SVB_CMD_STATUS;
+        } else if (strcmp(a, "--print-config") == 0) {
+            print_default_config();
+            return EXIT_SUCCESS;
+        } else if (strcmp(a, "--version") == 0) {
+            printf("sunshineVRbridge %s\n", SVB_VERSION_STRING);
+            return EXIT_SUCCESS;
+        } else if (strcmp(a, "--help") == 0 || strcmp(a, "-h") == 0) {
+            usage(stdout);
+            return EXIT_SUCCESS;
+        } else {
+            fprintf(stderr, "unknown argument: %s\n\n", a);
+            usage(stderr);
+            return EXIT_FAILURE;
+        }
+    }
+
+    svb_config cfg;
+    svb_config_defaults(&cfg);
+    if (config_path) {
+        char err[256];
+        const svb_status st = svb_config_load(&cfg, config_path, err, (int)sizeof err);
+        if (st != SVB_OK) {
+            fprintf(stderr, "%s: %s\n", config_path, err);
+            return EXIT_FAILURE;
+        }
+    }
+    if (log_level && !svb_log_level_from_str(log_level, &cfg.log_level)) {
+        fprintf(stderr, "invalid log level: %s\n", log_level);
+        return EXIT_FAILURE;
+    }
+
+    if (svb_net_init() != SVB_OK) {
+        fprintf(stderr, "network initialisation failed\n");
+        return EXIT_FAILURE;
+    }
+
+    int rc = EXIT_SUCCESS;
+    if (m == MODE_COMMAND) {
+        if (cfg.control_port == 0) {
+            fprintf(stderr, "control port is disabled in the configuration\n");
+            rc = EXIT_FAILURE;
+        } else if (svb_bridge_send_command(cfg.control_port, command) != SVB_OK) {
+            rc = EXIT_FAILURE;
+        }
+        svb_net_cleanup();
+        return rc;
+    }
+
+    if (!svb_log_open(cfg.log_level, cfg.log_file)) {
+        fprintf(stderr, "cannot open log file %s\n", cfg.log_file);
+        svb_net_cleanup();
+        return EXIT_FAILURE;
+    }
+    SVB_INFO("sunshineVRbridge %s starting", SVB_VERSION_STRING);
+    install_stop_handlers();
+
+    svb_bridge bridge;
+    if (svb_bridge_init(&bridge, &cfg, &g_stop) != SVB_OK) {
+        rc = EXIT_FAILURE;
+    } else {
+        if (svb_bridge_run(&bridge) != SVB_OK) {
+            rc = EXIT_FAILURE;
+        }
+        svb_bridge_destroy(&bridge);
+    }
+    svb_log_close();
+    svb_net_cleanup();
+    return rc;
+}

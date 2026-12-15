@@ -1,0 +1,6 @@
+#ifndef SVB_VERSION_H
+#define SVB_VERSION_H
+
+#define SVB_VERSION_STRING "@PROJECT_VERSION@"
+
+#endif /* SVB_VERSION_H */
