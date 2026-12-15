@@ -32,6 +32,14 @@ static void test_load(void **state)
                       "[opentrack]\n"
                       "enabled = no\n"
                       "invert_yaw = true\n"
+                      "[filter]\n"
+                      "enabled = yes\n"
+                      "min_cutoff_hz = 2.5\n"
+                      "[prediction]\n"
+                      "horizon_ms = 25\n"
+                      "max_ms = 80\n"
+                      "[shared_memory]\n"
+                      "enabled = off\n"
                       "[log]\n"
                       "level = debug\n"
                       "file =\n";
@@ -43,6 +51,11 @@ static void test_load(void **state)
     assert_false(c.opentrack_enabled);
     assert_true(c.invert_yaw);
     assert_int_equal(c.log_level, SVB_LOG_DEBUG);
+    assert_true(c.tracker.filter_enabled);
+    assert_float_near(c.tracker.min_cutoff_hz, 2.5, 1e-6);
+    assert_int_equal(c.prediction_horizon_ms, 25);
+    assert_int_equal(c.tracker.max_predict_us, 80000);
+    assert_false(c.shm_enabled);
     assert_string_equal(c.log_file, "");
 }
 
@@ -68,6 +81,9 @@ static void test_errors(void **state)
 
     svb_config_defaults(&c);
     assert_int_equal(svb_config_load_string(&c, "just text\n", err, sizeof err), SVB_ERR_CONFIG);
+    svb_config_defaults(&c);
+    assert_int_equal(svb_config_load_string(&c, "[filter]\nbeta = abc\n", err, sizeof err),
+                     SVB_ERR_CONFIG);
 
     assert_int_equal(svb_config_load(&c, "/nonexistent/svb.ini", err, sizeof err), SVB_ERR_IO);
 }

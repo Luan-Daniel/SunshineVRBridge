@@ -38,6 +38,16 @@ bool svb_quat_is_finite(svb_quat q);
 svb_vec3 svb_quat_rotate(svb_quat q, svb_vec3 v);
 float svb_quat_angle_between(svb_quat a, svb_quat b); /* radians, 0..pi */
 
+/* Spherical interpolation from a (t = 0) to b (t = 1), shortest path. */
+svb_quat svb_quat_slerp(svb_quat a, svb_quat b, float t);
+
+/* Rotation vector (axis * angle, radians) <-> unit quaternion. */
+svb_vec3 svb_quat_to_rotvec(svb_quat q);
+svb_quat svb_quat_from_rotvec(svb_vec3 v);
+
+float svb_vec3_length(svb_vec3 v);
+svb_vec3 svb_vec3_scale(svb_vec3 v, float s);
+
 /* Yaw of q around +Y (radians), from where its -Z axis points. */
 float svb_quat_yaw(svb_quat q);
 svb_euler svb_quat_to_euler_yxz(svb_quat q);

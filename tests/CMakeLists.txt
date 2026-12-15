@@ -14,13 +14,16 @@ target_link_libraries(svb_testutil PUBLIC svbbridge ${SVB_CMOCKA})
 svb_target_defaults(svb_testutil)
 
 set(SVB_TESTS
+    test_clock_sync
     test_config
     test_opentrack
     test_orientation
     test_pose_mark
+    test_pose_tracker
     test_protocol
     test_quat
-    test_session)
+    test_session
+    test_shared_pose)
 
 foreach(t IN LISTS SVB_TESTS)
     add_executable(${t} ${t}.c)
@@ -28,3 +31,8 @@ foreach(t IN LISTS SVB_TESTS)
     svb_target_defaults(${t})
     add_test(NAME ${t} COMMAND ${t})
 endforeach()
+
+if(NOT WIN32)
+    find_package(Threads REQUIRED)
+    target_link_libraries(test_shared_pose PRIVATE Threads::Threads)
+endif()

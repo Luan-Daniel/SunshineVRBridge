@@ -20,11 +20,26 @@ static void cb_send(void *ctx, const svb_addr *to, const uint8_t *buf, size_t le
 static void cb_pose(void *ctx, const svb_pose_sample *sample)
 {
     svb_bridge *b = ctx;
+    const bool recentered = b->orient.recenter_pending;
     const svb_quat head = svb_orientation_apply(&b->orient, sample->q_device);
-    b->last_head = head;
+    if (recentered) {
+        /* The frame just jumped: don't read it as head motion. */
+        svb_pose_tracker_reset(&b->tracker);
+    }
+    svb_pose_tracker_update(&b->tracker, head, sample->sample_time_us);
+    b->last_head = b->tracker.q;
     b->last_pose_id = sample->pose_id;
+
+    if (b->shm_open) {
+        const svb_pose_state st = {
+            sample->pose_id, b->tracker.t_us,  sample->synced ? SVB_POSE_SYNCED : 0u,
+            b->tracker.q,    b->tracker.omega,
+        };
+        svb_shared_write_pose(b->shm.block, &st);
+    }
     if (b->opentrack_open) {
-        svb_opentrack_send(&b->opentrack, head);
+        const int64_t target = svb_clock_now_us() + (int64_t)b->cfg.prediction_horizon_ms * 1000;
+        svb_opentrack_send(&b->opentrack, svb_pose_tracker_predict(&b->tracker, target));
     }
 }
 
@@ -87,7 +102,19 @@ svb_status svb_bridge_init(svb_bridge *b, const svb_config *cfg, volatile sig_at
         SVB_INFO("OpenTrack output to %s:%u", cfg->opentrack_host, (unsigned)cfg->opentrack_port);
     }
 
+    if (cfg->shm_enabled) {
+        st = svb_shm_create(&b->shm, SVB_SHM_NAME);
+        if (st != SVB_OK) {
+            SVB_ERROR("cannot create shared memory %s for the driver", SVB_SHM_NAME);
+            svb_bridge_destroy(b);
+            return st;
+        }
+        b->shm_open = true;
+        SVB_INFO("shared memory %s ready for the driver", SVB_SHM_NAME);
+    }
+
     svb_orientation_init(&b->orient, cfg->world, cfg->mount);
+    svb_pose_tracker_init(&b->tracker, &cfg->tracker);
     const svb_session_callbacks cb = {b, cb_send, cb_pose, cb_recenter, cb_source_changed};
     svb_session_init(&b->session, &cb, cfg->source_timeout_ms, cfg->client_forget_ms,
                      (uint8_t)cfg->sensor_id);
@@ -96,6 +123,10 @@ svb_status svb_bridge_init(svb_bridge *b, const svb_config *cfg, volatile sig_at
 
 void svb_bridge_destroy(svb_bridge *b)
 {
+    if (b->shm_open) {
+        svb_shm_close(&b->shm);
+        b->shm_open = false;
+    }
     if (b->opentrack_open) {
         svb_opentrack_close(&b->opentrack);
         b->opentrack_open = false;
@@ -167,29 +198,38 @@ static void log_stats(svb_bridge *b, int64_t now)
     if (b->cfg.stats_interval_s <= 0) {
         return;
     }
+    const int64_t interval_us = (int64_t)b->cfg.stats_interval_s * 1000000;
     if (b->next_stats_us == 0) {
-        b->next_stats_us = now + (int64_t)b->cfg.stats_interval_s * 1000000;
+        b->next_stats_us = now + interval_us;
         return;
     }
     if (now < b->next_stats_us) {
         return;
     }
+    b->next_stats_us = now + interval_us;
     const svb_session_stats *st = &b->session.stats;
-    const double rate = (double)(st->poses - b->poses_at_last_stats) / b->cfg.stats_interval_s;
-    b->poses_at_last_stats = st->poses;
-    b->next_stats_us = now + (int64_t)b->cfg.stats_interval_s * 1000000;
-    const int a = b->session.active;
-    if (a < 0) {
-        SVB_INFO("stats: no source; datagrams=%" PRIu64 " malformed=%" PRIu64
+    const double secs = (double)b->cfg.stats_interval_s;
+    bool any = false;
+    for (int i = 0; i < SVB_MAX_CLIENTS; i++) {
+        svb_client_report r;
+        if (!svb_session_take_stats(&b->session, i, secs, now, &r)) {
+            continue;
+        }
+        any = true;
+        char latency[64] = "latency n/a";
+        if (r.has_latency) {
+            snprintf(latency, sizeof latency, "latency %.1f ms, jitter %.1f ms", r.latency_ms,
+                     r.jitter_ms);
+        }
+        SVB_INFO("stats: %s%s %.1f poses/s, loss %.1f%%, %s, rtt %.1f ms%s", r.name,
+                 i == b->session.active ? " (active)" : "", r.poses_per_s, r.loss_pct, latency,
+                 r.rtt_ms, r.synced ? "" : ", clock not synced");
+    }
+    if (!any) {
+        SVB_INFO("stats: no clients; datagrams=%" PRIu64 " malformed=%" PRIu64
                  " unknown_sender=%" PRIu64,
                  st->datagrams, st->malformed, st->unknown_sender);
-        return;
     }
-    const svb_client *c = &b->session.clients[a];
-    SVB_INFO("stats: %s %.1f poses/s, rtt=%.1f ms, out_of_order=%" PRIu64 ", malformed=%" PRIu64
-             ", ignored=%" PRIu64 ", opentrack_sent=%" PRIu64,
-             c->name, rate, c->rtt_us >= 0 ? (double)c->rtt_us / 1000.0 : -1.0, st->out_of_order,
-             st->malformed, st->poses_ignored, b->opentrack.sent);
 }
 
 svb_status svb_bridge_run(svb_bridge *b)
@@ -209,6 +249,9 @@ svb_status svb_bridge_run(svb_bridge *b)
         }
         const int64_t now = svb_clock_now_us();
         svb_session_tick(&b->session, now);
+        if (b->shm_open) {
+            svb_shared_set_status(b->shm.block, now, b->session.active >= 0);
+        }
         log_stats(b, now);
     }
     SVB_INFO("stopping");

@@ -7,3 +7,8 @@ if(WIN32)
     target_link_libraries(svb_simclient PRIVATE ws2_32)
 endif()
 svb_target_defaults(svb_simclient)
+
+# Shared memory reader: shows what the driver sees.
+add_executable(svb_shmdump svb_shmdump.c)
+target_link_libraries(svb_shmdump PRIVATE svb::core)
+svb_target_defaults(svb_shmdump)

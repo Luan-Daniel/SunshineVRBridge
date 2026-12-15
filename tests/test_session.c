@@ -75,6 +75,20 @@ static void feed_vector(fixture *f, const svb_addr *from, const char *name, int6
     svb_session_on_datagram(&f->s, from, buf, n, now);
 }
 
+static void send_pose_ts(fixture *f, const svb_addr *from, uint64_t number, int64_t now,
+                         int64_t sensor_us)
+{
+    uint8_t buf[SVB_MAX_DATAGRAM];
+    svb_bundle_writer w;
+    svb_bundle_begin(&w, buf, sizeof buf, number);
+    svb_bundle_add_rotation_data(&w, 0, SVB_QUAT_IDENTITY);
+    const svb_pose_timestamp ts = {0, sensor_us, sensor_us + 100};
+    svb_bundle_add_pose_timestamp(&w, &ts);
+    size_t n = 0;
+    assert_int_equal(svb_bundle_end(&w, &n), SVB_OK);
+    svb_session_on_datagram(&f->s, from, buf, n, now);
+}
+
 static void send_pose(fixture *f, const svb_addr *from, uint64_t number, int64_t now)
 {
     uint8_t buf[SVB_MAX_DATAGRAM];
@@ -168,15 +182,37 @@ static void test_keepalive_and_time_sync(void **state)
     const int32_t id = f->s.clients[0].ping_id;
     uint8_t buf[SVB_MAX_DATAGRAM];
     svb_bundle_writer w;
-    svb_bundle_begin(&w, buf, sizeof buf, 50);
+    svb_bundle_begin(&w, buf, sizeof buf, 59);
     svb_bundle_add_pong(&w, id);
     const svb_time_sync ts = {id, 1000000 + 10000 + 5000000};
     svb_bundle_add_time_sync(&w, &ts);
     assert_int_equal(svb_bundle_end(&w, &n), SVB_OK);
     svb_session_on_datagram(&f->s, &a, buf, n, 1020000);
     assert_int_equal(f->s.clients[0].rtt_us, 20000);
-    assert_true(f->s.clients[0].has_clock_offset);
-    assert_int_equal(f->s.clients[0].clock_offset_us, 5000000);
+    svb_clock_sample cs;
+    assert_true(svb_clock_sync_estimate(&f->s.clients[0].clock, 1020000, &cs));
+    assert_int_equal(cs.offset_us, 5000000);
+    assert_int_equal(cs.rtt_us, 20000);
+
+    /* Later poses carry sensor times converted to the bridge clock. */
+    send_pose_ts(f, &a, 60, 1030000, 1025000 + 5000000);
+    assert_true(f->rec.poses[f->rec.nposes - 1].synced);
+    assert_int_equal(f->rec.poses[f->rec.nposes - 1].sample_time_us, 1025000);
+    /* Implausible times (in the future, or over 1 s old) fall back to receive time. */
+    send_pose_ts(f, &a, 61, 1040000, 1050000 + 5000000);
+    assert_false(f->rec.poses[f->rec.nposes - 1].synced);
+    assert_int_equal(f->rec.poses[f->rec.nposes - 1].sample_time_us, 1040000);
+    send_pose_ts(f, &a, 62, 3000000, 1000000 + 5000000);
+    assert_false(f->rec.poses[f->rec.nposes - 1].synced);
+
+    svb_client_report r;
+    assert_true(svb_session_take_stats(&f->s, 0, 1.0, 3000000, &r));
+    assert_true(r.synced);
+    assert_true(r.has_latency);
+    assert_float_near(r.latency_ms, 5.0, 1e-9);
+    assert_float_near(r.rtt_ms, 20.0, 1e-9);
+    assert_float_near(r.poses_per_s, 3.0, 1e-9);
+    assert_float_near(r.loss_pct, 0.0, 1e-9);
 
     svb_session_tick(&f->s, 1500000);
     assert_int_equal(f->rec.nsent, 4);
@@ -240,6 +276,20 @@ static void test_garbage_counted(void **state)
     assert_int_equal(f->s.stats.malformed, 1);
 }
 
+static void test_loss_estimate(void **state)
+{
+    fixture *f = *state;
+    const svb_addr a = svb_test_addr(40000);
+    feed_vector(f, &a, "handshake_client", 0);
+    for (uint64_t n = 10; n < 30; n += 2) { /* every other datagram lost */
+        send_pose(f, &a, n, (int64_t)n * 1000);
+    }
+    svb_client_report r;
+    assert_true(svb_session_take_stats(&f->s, 0, 1.0, 40000, &r));
+    assert_float_near(r.loss_pct, 100.0 * 9.0 / 19.0, 1e-9);
+    assert_false(svb_session_take_stats(&f->s, 5, 1.0, 40000, &r));
+}
+
 int main(void)
 {
     const struct CMUnitTest tests[] = {
@@ -252,6 +302,7 @@ int main(void)
         cmocka_unit_test_setup(test_user_action_recenter, setup),
         cmocka_unit_test_setup(test_source_switching, setup),
         cmocka_unit_test_setup(test_garbage_counted, setup),
+        cmocka_unit_test_setup(test_loss_estimate, setup),
     };
     svb_log_set_level(SVB_LOG_OFF);
     if (svb_net_init() != SVB_OK) { /* WSAStartup, needed for address parsing on Windows */

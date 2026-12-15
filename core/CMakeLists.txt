@@ -3,10 +3,15 @@
 
 add_library(svbcore STATIC
     src/clock.c
+    src/clock_sync.c
+    src/pose_tracker.c
     src/orientation.c
     src/pose_mark.c
     src/pose_protocol.c
     src/quat.c
+    src/running_stats.c
+    src/shared_pose.c
+    src/shm_platform.c
     src/status.c)
 add_library(svb::core ALIAS svbcore)
 
@@ -25,3 +30,10 @@ if(NOT MSVC)
 endif()
 
 svb_target_defaults(svbcore)
+
+if(UNIX AND NOT APPLE)
+    find_library(SVB_LIBRT rt)
+    if(SVB_LIBRT)
+        target_link_libraries(svbcore PUBLIC ${SVB_LIBRT}) # shm_open on older glibc
+    endif()
+endif()
