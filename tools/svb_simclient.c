@@ -1,5 +1,5 @@
 /*
- * svb_simclient - fake moonshineVRmod client for testing the bridge.
+ * svb_simclient - fake moonlightVRmod client for testing the bridge.
  *
  * Performs the handshake, sends sensor info until acknowledged, then streams
  * pose bundles (rotation + POSE_TIMESTAMP) of a head turning left and right,

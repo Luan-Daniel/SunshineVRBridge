@@ -1,7 +1,7 @@
 # sunshineVRbridge
 
 Pose bridge for the phone-as-HMD VR mode on top of Sunshine / Apollo / Vibeshine. It receives
-head rotation from **moonshineVRmod** (the VR fork of Moonlight for Android) or any client that
+head rotation from **moonlightVRmod** (the VR fork of Moonlight for Android) or any client that
 speaks the SlimeVR UDP protocol (OwoTrack, SlimeVR trackers) and hands it to SteamVR.
 
 Status: **phase P1** of the bridge and **phase D0** of the OpenVR driver
@@ -11,13 +11,13 @@ Status: **phase P1** of the bridge and **phase D0** of the OpenVR driver
 |---|---|---|
 | `sunshinevrbridge` | P1 | SlimeVR protocol server with the v0 extensions, one active pose source with automatic failover, recenter, OpenTrack UDP output for VRto3D, INI config, log, control commands |
 | `svb_posemark` | D0 | Pose mark prototype: full-screen window that stamps a frame counter every vsync (Windows), mark renderer and frame decoder for the M3 measurement |
-| `svb_simclient` | tool | Fake moonshineVRmod / OwoTrack client for testing without a phone |
+| `svb_simclient` | tool | Fake moonlightVRmod / OwoTrack client for testing without a phone |
 | `svbcore` | shared | Protocol codec, quaternion math, orientation pipeline, pose mark, clock. Plain C17, no dependencies; the OpenVR driver will link it |
 
 ## How it fits (M1)
 
 ```
-phone (moonshineVRmod) --UDP 6970, SlimeVR protocol--> sunshinevrbridge --UDP 4242, OpenTrack--> VRto3D (SteamVR driver)
+phone (moonlightVRmod) --UDP 6970, SlimeVR protocol--> sunshinevrbridge --UDP 4242, OpenTrack--> VRto3D (SteamVR driver)
                        <------------- video from Sunshine/Apollo, unchanged ----------------------------------------------
 ```
 
@@ -96,7 +96,7 @@ driver/     OpenVR driver; D0 = posemark/ prototype tool
 tools/      client simulator, x264 pose mark check
 tests/      cmocka unit tests
 fuzz/       libFuzzer targets
-protocol/   test vectors shared with moonshineVRmod
+protocol/   test vectors shared with moonlightVRmod
 docs/       protocol.md, pose-mark.md
 config/     sample configuration
 ```

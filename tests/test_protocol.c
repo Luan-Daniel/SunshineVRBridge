@@ -23,7 +23,7 @@ static void test_handshake_client(void **state)
     assert_int_equal(hs->imu_type, 0);
     assert_int_equal(hs->mcu_type, 3);
     assert_int_equal(hs->protocol_version, 22);
-    assert_string_equal(hs->firmware, "moonshineVRmod/0.1");
+    assert_string_equal(hs->firmware, "moonlightVRmod/0.1");
     assert_true(hs->has_mac);
     const uint8_t mac[6] = {0x02, 0x53, 0x56, 0x42, 0x00, 0x01};
     assert_memory_equal(hs->mac, mac, 6);
@@ -40,7 +40,7 @@ static void test_handshake_roundtrip(void **state)
     hs.board_type = 4;
     hs.mcu_type = 3;
     hs.protocol_version = 22;
-    strcpy(hs.firmware, "moonshineVRmod/0.1");
+    strcpy(hs.firmware, "moonlightVRmod/0.1");
     const uint8_t mac[6] = {0x02, 0x53, 0x56, 0x42, 0x00, 0x01};
     memcpy(hs.mac, mac, 6);
     uint8_t buf[SVB_MAX_DATAGRAM];

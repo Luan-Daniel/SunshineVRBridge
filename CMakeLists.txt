@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.25)
 
 project(sunshineVRbridge
     VERSION 0.1.0
-    DESCRIPTION "Pose bridge between moonshineVRmod / SlimeVR-protocol clients and SteamVR"
+    DESCRIPTION "Pose bridge between moonlightVRmod / SlimeVR-protocol clients and SteamVR"
     LANGUAGES C)
 
 set(CMAKE_C_STANDARD 17)

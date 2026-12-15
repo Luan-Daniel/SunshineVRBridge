@@ -1,9 +1,9 @@
 # Pose protocol v0
 
-The protocol between moonshineVRmod (the Android client) and sunshineVRbridge is the
+The protocol between moonlightVRmod (the Android client) and sunshineVRbridge is the
 [SlimeVR](https://github.com/SlimeVR/SlimeVR-Server) tracker UDP protocol, plus a few
 extension packets. Anything that speaks the SlimeVR protocol (OwoTrack, SlimeVR firmware)
-can feed the bridge, and moonshineVRmod can feed a SlimeVR-Server, which ignores the
+can feed the bridge, and moonlightVRmod can feed a SlimeVR-Server, which ignores the
 extensions.
 
 The C definitions are in [`core/include/svb/pose_protocol.h`](../core/include/svb/pose_protocol.h).
@@ -25,7 +25,7 @@ Byte-exact examples are in [`protocol/test-vectors.txt`](../protocol/test-vector
 1. **Client → bridge: handshake** (type 3). Fields after the header, all optional from the
    end (old OwoTrack sends fewer):
 
-   | Field | Type | moonshineVRmod value |
+   | Field | Type | moonlightVRmod value |
    |---|---|---|
    | board type | int32 | 4 (CUSTOM) |
    | IMU type | int32 | 0 (UNKNOWN) |
@@ -33,10 +33,10 @@ Byte-exact examples are in [`protocol/test-vectors.txt`](../protocol/test-vector
    | IMU info | 3 × int32 | 0, 0, 0 |
    | protocol version | int32 | 22 |
    | firmware length | uint8 | length of the next field |
-   | firmware | ASCII, no NUL | `moonshineVRmod/<version>` |
+   | firmware | ASCII, no NUL | `moonlightVRmod/<version>` |
    | MAC | 6 bytes | stable, locally administered, derived from the device |
 
-   The firmware prefix `moonshineVRmod/` tells the bridge that the client speaks the extensions.
+   The firmware prefix `moonlightVRmod/` tells the bridge that the client speaks the extensions.
 
 2. **Bridge → client: handshake reply.** A raw 64-byte datagram with no header:
    byte 0 = `3`, then the ASCII text `Hey OVR =D 5`, then zeros. Same as SlimeVR-Server.
@@ -82,7 +82,7 @@ Nested bundles and handshakes inside bundles are rejected.
 ## Other messages
 
 - **User action** (type 21, `uint8 action`): 2 (reset full) or 3 (reset yaw) make the bridge
-  recenter yaw. moonshineVRmod sends 3 on the recenter button.
+  recenter yaw. moonlightVRmod sends 3 on the recenter button.
 
 ## Extension packet types
 
@@ -102,7 +102,7 @@ Extensions only travel inside normal bundles (type 100): compact bundles (type 1
 
 | Vector | Decodes to |
 |---|---|
-| `handshake_client` | number 1, board 4, IMU 0, MCU 3, protocol 22, firmware `moonshineVRmod/0.1`, MAC 02:53:56:42:00:01 |
+| `handshake_client` | number 1, board 4, IMU 0, MCU 3, protocol 22, firmware `moonlightVRmod/0.1`, MAC 02:53:56:42:00:01 |
 | `handshake_reply` | the 64-byte reply |
 | `pose_bundle` | number 42: rotation (sensor 0, x = y = z = w = 0.5), acceleration (1.0, −2.0, 0.5), POSE_TIMESTAMP (sensor 0, 1234567890123, 1234567892000) |
 | `pong_time_sync` | number 43: pong 0x12345678, TIME_SYNC (0x12345678, 1234567900000) |

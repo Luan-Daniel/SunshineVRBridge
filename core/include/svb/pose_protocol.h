@@ -1,6 +1,6 @@
 /*
  * pose_protocol.h - pose protocol v0 shared by sunshineVRbridge, its
- * OpenVR driver and (re-implemented in Java) moonshineVRmod.
+ * OpenVR driver and (re-implemented in Java) moonlightVRmod.
  *
  * The wire protocol is the SlimeVR tracker UDP protocol, plus extension
  * packets in the 0x564D00xx range ("VM"), which SlimeVR-Server ignores.
@@ -65,7 +65,7 @@ enum {
 };
 
 /* Firmware string prefix of clients that speak the extensions. */
-#define SVB_CLIENT_FIRMWARE_PREFIX "moonshineVRmod/"
+#define SVB_CLIENT_FIRMWARE_PREFIX "moonlightVRmod/"
 /* Text after byte 3 in the handshake reply, as sent by SlimeVR-Server. */
 #define SVB_HANDSHAKE_REPLY_TEXT "Hey OVR =D 5"
 

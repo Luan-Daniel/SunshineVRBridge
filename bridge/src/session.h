@@ -44,7 +44,7 @@ typedef struct svb_client {
     svb_addr addr;
     char name[SVB_ADDR_STR_MAX];
     svb_handshake hs;
-    bool extended; /* moonshineVRmod: speaks the extensions */
+    bool extended; /* moonlightVRmod: speaks the extensions */
     uint64_t last_packet_number;
     int64_t last_rx_us;
     int64_t last_pose_us;

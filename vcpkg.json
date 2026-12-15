@@ -2,7 +2,7 @@
   "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
   "name": "sunshinevrbridge",
   "version": "0.1.0",
-  "description": "Pose bridge between moonshineVRmod / SlimeVR-protocol clients and SteamVR",
+  "description": "Pose bridge between moonlightVRmod / SlimeVR-protocol clients and SteamVR",
   "builtin-baseline": "67c4de7a270c8dc05a229895c7d04b7e7838ec9f",
   "dependencies": [],
   "features": {
