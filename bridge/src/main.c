@@ -79,6 +79,20 @@ static void print_default_config(void)
            "; landscape_left, landscape_right or portrait\n"
            "mount = landscape_left\n"
            "\n"
+           "[filter]\n"
+           "enabled = false\n"
+           "min_cutoff_hz = %.1f\n"
+           "beta = %.1f\n"
+           "velocity_cutoff_hz = %.0f\n"
+           "\n"
+           "[prediction]\n"
+           "; OpenTrack output only; the driver predicts to its display time\n"
+           "horizon_ms = %d\n"
+           "max_ms = %d\n"
+           "\n"
+           "[shared_memory]\n"
+           "enabled = true\n"
+           "\n"
            "[opentrack]\n"
            "enabled = true\n"
            "host = %s\n"
@@ -93,7 +107,9 @@ static void print_default_config(void)
            "file =\n"
            "stats_interval_s = %d\n",
            c.bind_address, (unsigned)c.listen_port, (unsigned)c.control_port, c.source_timeout_ms,
-           c.client_forget_ms, c.sensor_id, c.opentrack_host, (unsigned)c.opentrack_port,
+           c.client_forget_ms, c.sensor_id, (double)c.tracker.min_cutoff_hz, (double)c.tracker.beta,
+           (double)c.tracker.velocity_cutoff_hz, c.prediction_horizon_ms,
+           (int)(c.tracker.max_predict_us / 1000), c.opentrack_host, (unsigned)c.opentrack_port,
            c.stats_interval_s);
 }
 

@@ -102,6 +102,9 @@ static void on_handshake(svb_session *s, const svb_addr *from, const svb_handsha
     c->last_pose_us = 0;
     c->next_keepalive_us = now; /* ping right away */
     c->rtt_us = -1;
+    svb_clock_sync_init(&c->clock, 10000000, 200000); /* 10 s window, 200 ms max RTT */
+    svb_stats_reset(&c->iv_latency_us);
+    svb_stats_reset(&c->iv_rtt_us);
 
     if (!known) {
         SVB_INFO("client %s connected: firmware \"%s\", protocol %d, board %d, mcu %d%s", c->name,
@@ -158,6 +161,7 @@ static void on_rotation(svb_session *s, int idx, const svb_datagram *d, const sv
     }
     c->last_pose_us = now;
     c->poses++;
+    c->iv_poses++;
     if (s->active != idx) {
         s->stats.poses_ignored++;
         return;
@@ -170,33 +174,38 @@ static void on_rotation(svb_session *s, int idx, const svb_datagram *d, const sv
     sample.q_device = rot->q;
     sample.recv_time_us = now;
     sample.client_index = idx;
+    sample.sample_time_us = now;
     const svb_packet *ts = find_pose_timestamp(d, rot->sensor_id);
     if (ts) {
         sample.has_timestamp = true;
         sample.sensor_time_us = ts->u.pose_timestamp.sensor_time_us;
         sample.send_time_us = ts->u.pose_timestamp.send_time_us;
+        int64_t t = 0;
+        if (svb_clock_sync_to_bridge(&c->clock, now, sample.sensor_time_us, &t) && t <= now &&
+            now - t < 1000000) {
+            /* Plausible (in the past, under 1 s old): use it. */
+            sample.sample_time_us = t;
+            sample.synced = true;
+            svb_stats_add(&c->iv_latency_us, (double)(now - t));
+        }
     }
     if (s->cb.pose) {
         s->cb.pose(s->cb.ctx, &sample);
     }
 }
 
-static void on_pong(svb_session *s, svb_client *c, const svb_datagram *d, int32_t id, int64_t now)
+static void on_pong(svb_client *c, const svb_datagram *d, int32_t id, int64_t now)
 {
     if (c->ping_sent_us == 0 || id != c->ping_id) {
         return;
     }
     c->rtt_us = now - c->ping_sent_us;
+    svb_stats_add(&c->iv_rtt_us, (double)c->rtt_us);
     const svb_packet *sync = find_time_sync(d, id);
     if (sync) {
-        /* Assume the pong was sent halfway through the round trip. The
-         * estimate is refined (min-RTT filter) in phase P2. */
-        const int64_t midpoint = c->ping_sent_us + c->rtt_us / 2;
-        c->clock_offset_us = sync->u.time_sync.client_time_us - midpoint;
-        c->has_clock_offset = true;
+        (void)svb_clock_sync_add(&c->clock, c->ping_sent_us, now, sync->u.time_sync.client_time_us);
     }
     c->ping_sent_us = 0;
-    (void)s;
 }
 
 void svb_session_on_datagram(svb_session *s, const svb_addr *from, const uint8_t *buf, size_t len,
@@ -225,6 +234,10 @@ void svb_session_on_datagram(svb_session *s, const svb_addr *from, const uint8_t
             return;
         }
         c->last_packet_number = d.packet_number;
+        if (c->iv_datagrams == 0) {
+            c->iv_first_number = d.packet_number;
+        }
+        c->iv_datagrams++;
     }
     c->last_rx_us = now_us;
 
@@ -237,7 +250,7 @@ void svb_session_on_datagram(svb_session *s, const svb_addr *from, const uint8_t
             on_rotation(s, idx, &d, &p->u.rotation, now_us);
             break;
         case SVB_PKT_PING_PONG:
-            on_pong(s, c, &d, p->u.ping_id, now_us);
+            on_pong(c, &d, p->u.ping_id, now_us);
             break;
         case SVB_PKT_SENSOR_INFO: {
             uint8_t ack[16];
@@ -248,6 +261,11 @@ void svb_session_on_datagram(svb_session *s, const svb_addr *from, const uint8_t
             }
             break;
         }
+        case SVB_PKT_EXT_DISPLAY_INFO:
+            if ((s->active == idx || s->active < 0) && s->cb.display) {
+                s->cb.display(s->cb.ctx, idx, &p->u.display_info);
+            }
+            break;
         case SVB_PKT_USER_ACTION:
             if ((p->u.user_action == SVB_ACTION_RESET_YAW ||
                  p->u.user_action == SVB_ACTION_RESET_FULL) &&
@@ -294,4 +312,34 @@ void svb_session_tick(svb_session *s, int64_t now_us)
         SVB_WARN("pose source %s went silent", s->clients[s->active].name);
         set_active(s, -1);
     }
+}
+
+bool svb_session_take_stats(svb_session *s, int index, double interval_s, int64_t now_us,
+                            svb_client_report *out)
+{
+    if (index < 0 || index >= SVB_MAX_CLIENTS || !s->clients[index].used) {
+        return false;
+    }
+    svb_client *c = &s->clients[index];
+    memset(out, 0, sizeof *out);
+    memcpy(out->name, c->name, sizeof out->name);
+    out->poses_per_s = interval_s > 0.0 ? (double)c->iv_poses / interval_s : 0.0;
+    if (c->iv_datagrams > 0) {
+        const uint64_t expected = c->last_packet_number - c->iv_first_number + 1;
+        const uint64_t got = c->iv_datagrams < expected ? c->iv_datagrams : expected;
+        out->loss_pct = 100.0 * (double)(expected - got) / (double)expected;
+    }
+    out->has_latency = c->iv_latency_us.n > 0;
+    out->latency_ms = c->iv_latency_us.mean / 1000.0;
+    out->jitter_ms = svb_stats_stddev(&c->iv_latency_us) / 1000.0;
+    out->rtt_ms = c->iv_rtt_us.n > 0 ? c->iv_rtt_us.mean / 1000.0 : -1.0;
+    svb_clock_sample cs;
+    out->synced = svb_clock_sync_estimate(&c->clock, now_us, &cs);
+    out->clock_offset_ms = out->synced ? (double)cs.offset_us / 1000.0 : 0.0;
+
+    c->iv_datagrams = 0;
+    c->iv_poses = 0;
+    svb_stats_reset(&c->iv_latency_us);
+    svb_stats_reset(&c->iv_rtt_us);
+    return true;
 }

@@ -59,8 +59,10 @@ svb_vec3 svb_quat_rotate(svb_quat q, svb_vec3 v)
 
 float svb_quat_angle_between(svb_quat a, svb_quat b)
 {
-    const float d = fabsf(a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z);
-    return 2.0f * acosf(d > 1.0f ? 1.0f : d);
+    /* atan2 form: accurate for small angles, unlike acos of the dot product. */
+    const svb_quat d = svb_quat_mul(svb_quat_conj(a), b);
+    const float v = sqrtf(d.x * d.x + d.y * d.y + d.z * d.z);
+    return 2.0f * atan2f(v, fabsf(d.w));
 }
 
 float svb_quat_yaw(svb_quat q)
@@ -100,4 +102,43 @@ svb_euler svb_quat_to_euler_yxz(svb_quat q)
         e.roll = 0.0;
     }
     return e;
+}
+
+float svb_vec3_length(svb_vec3 v)
+{
+    return sqrtf(v.x * v.x + v.y * v.y + v.z * v.z);
+}
+
+svb_vec3 svb_vec3_scale(svb_vec3 v, float s)
+{
+    return (svb_vec3){v.x * s, v.y * s, v.z * s};
+}
+
+svb_vec3 svb_quat_to_rotvec(svb_quat q)
+{
+    if (q.w < 0.0f) { /* shortest rotation */
+        q = (svb_quat){-q.w, -q.x, -q.y, -q.z};
+    }
+    const float s = sqrtf(q.x * q.x + q.y * q.y + q.z * q.z);
+    if (s < 1e-7f) {
+        return (svb_vec3){2.0f * q.x, 2.0f * q.y, 2.0f * q.z};
+    }
+    const float angle = 2.0f * atan2f(s, q.w);
+    return (svb_vec3){q.x / s * angle, q.y / s * angle, q.z / s * angle};
+}
+
+svb_quat svb_quat_from_rotvec(svb_vec3 v)
+{
+    const float angle = svb_vec3_length(v);
+    if (angle < 1e-7f) {
+        return svb_quat_normalize((svb_quat){1.0f, 0.5f * v.x, 0.5f * v.y, 0.5f * v.z});
+    }
+    return svb_quat_from_axis_angle(v, angle);
+}
+
+svb_quat svb_quat_slerp(svb_quat a, svb_quat b, float t)
+{
+    /* a * exp(t * log(a^-1 * b)) */
+    const svb_vec3 d = svb_quat_to_rotvec(svb_quat_mul(svb_quat_conj(a), b));
+    return svb_quat_normalize(svb_quat_mul(a, svb_quat_from_rotvec(svb_vec3_scale(d, t))));
 }

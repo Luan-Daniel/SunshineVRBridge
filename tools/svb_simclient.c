@@ -182,6 +182,11 @@ int main(int argc, char **argv)
                 svb_bundle_add_rotation_data(&w, 0, q);
                 const svb_pose_timestamp ts = {0, now - 2000, svb_clock_now_us()};
                 svb_bundle_add_pose_timestamp(&w, &ts);
+                if (sent % (uint64_t)opt.rate_hz == 0) {
+                    /* Once a second, like the client: a 2400x1080 phone at 60 Hz. */
+                    const svb_display_info di = {2400, 1080, 60.0f, 0.063f, 1.0f, 1.0f, 1.0f, 1.0f};
+                    svb_bundle_add_display_info(&w, &di);
+                }
                 if (svb_bundle_end(&w, &n) != SVB_OK) {
                     n = 0;
                 }

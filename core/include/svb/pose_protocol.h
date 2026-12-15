@@ -46,7 +46,7 @@ enum svb_packet_type {
     /* Extensions ("VM" namespace). Ignored by SlimeVR-Server. */
     SVB_PKT_EXT_POSE_TIMESTAMP = 0x564D0001,   /* v0, client->bridge */
     SVB_PKT_EXT_TIME_SYNC = 0x564D0002,        /* v0, client->bridge */
-    SVB_PKT_EXT_DISPLAY_INFO = 0x564D0003,     /* v1, reserved */
+    SVB_PKT_EXT_DISPLAY_INFO = 0x564D0003,     /* v1, client->bridge */
     SVB_PKT_EXT_POSITION_FEEDBACK = 0x564D0004 /* v2, reserved */
 };
 
@@ -110,6 +110,20 @@ typedef struct svb_time_sync {
     int64_t client_time_us; /* client clock when the pong was sent */
 } svb_time_sync;
 
+/* What the phone shows: stream size (both eyes side by side), refresh and
+ * the lens field of view of the left eye as tangents of the half angles, all
+ * positive. The right eye mirrors left/right. */
+typedef struct svb_display_info {
+    uint16_t width;
+    uint16_t height;
+    float refresh_hz;
+    float ipd_m;
+    float tan_left;  /* outer */
+    float tan_right; /* inner (nose side) */
+    float tan_up;
+    float tan_down;
+} svb_display_info;
+
 typedef struct svb_packet {
     int32_t type; /* enum svb_packet_type, or an unknown value */
     union {
@@ -121,6 +135,7 @@ typedef struct svb_packet {
         uint8_t user_action;
         svb_pose_timestamp pose_timestamp;
         svb_time_sync time_sync;
+        svb_display_info display_info;
     } u;
 } svb_packet;
 
@@ -170,7 +185,12 @@ void svb_bundle_add_accel(svb_bundle_writer *w, uint8_t sensor_id, svb_vec3 acce
 void svb_bundle_add_pose_timestamp(svb_bundle_writer *w, const svb_pose_timestamp *ts);
 void svb_bundle_add_pong(svb_bundle_writer *w, int32_t ping_id);
 void svb_bundle_add_time_sync(svb_bundle_writer *w, const svb_time_sync *ts);
+void svb_bundle_add_display_info(svb_bundle_writer *w, const svb_display_info *di);
 svb_status svb_bundle_end(svb_bundle_writer *w, size_t *written);
+
+/* Plausible values: sizes 64..8192 with an even width, 20..500 Hz, IPD
+ * 0.04..0.09 m, tangents 0.1..10. */
+bool svb_display_info_valid(const svb_display_info *di);
 
 /* True if the handshake comes from a client that speaks the extensions. */
 bool svb_handshake_is_extended_client(const svb_handshake *hs);

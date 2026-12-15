@@ -166,6 +166,22 @@ static svb_status decode_body(int32_t type, svb_reader *r, svb_packet *p)
         p->u.time_sync.ping_id = svb_read_i32(r);
         p->u.time_sync.client_time_us = svb_read_i64(r);
         break;
+    case SVB_PKT_EXT_DISPLAY_INFO: {
+        svb_display_info *di = &p->u.display_info;
+        di->width = svb_read_u16(r);
+        di->height = svb_read_u16(r);
+        di->refresh_hz = svb_read_f32(r);
+        di->ipd_m = svb_read_f32(r);
+        di->tan_left = svb_read_f32(r);
+        di->tan_right = svb_read_f32(r);
+        di->tan_up = svb_read_f32(r);
+        di->tan_down = svb_read_f32(r);
+        if (r->err) {
+            return SVB_ERR_PROTOCOL;
+        }
+        st = svb_display_info_valid(di) ? SVB_OK : SVB_ERR_PROTOCOL;
+        break;
+    }
     default:
         /* Unknown or not needed by the bridge: keep the type only. */
         break;
@@ -430,6 +446,20 @@ void svb_bundle_add_time_sync(svb_bundle_writer *w, const svb_time_sync *ts)
     bundle_inner_end(w, &iw);
 }
 
+void svb_bundle_add_display_info(svb_bundle_writer *w, const svb_display_info *di)
+{
+    svb_writer iw = bundle_inner_begin(w, SVB_PKT_EXT_DISPLAY_INFO);
+    svb_write_u16(&iw, di->width);
+    svb_write_u16(&iw, di->height);
+    svb_write_f32(&iw, di->refresh_hz);
+    svb_write_f32(&iw, di->ipd_m);
+    svb_write_f32(&iw, di->tan_left);
+    svb_write_f32(&iw, di->tan_right);
+    svb_write_f32(&iw, di->tan_up);
+    svb_write_f32(&iw, di->tan_down);
+    bundle_inner_end(w, &iw);
+}
+
 svb_status svb_bundle_end(svb_bundle_writer *w, size_t *written)
 {
     if (w->status == SVB_OK && written) {
@@ -442,4 +472,18 @@ bool svb_handshake_is_extended_client(const svb_handshake *hs)
 {
     const size_t n = sizeof SVB_CLIENT_FIRMWARE_PREFIX - 1;
     return hs && strncmp(hs->firmware, SVB_CLIENT_FIRMWARE_PREFIX, n) == 0;
+}
+
+static bool in_range(float v, float lo, float hi)
+{
+    return v >= lo && v <= hi; /* false for NaN */
+}
+
+bool svb_display_info_valid(const svb_display_info *di)
+{
+    return di->width >= 64 && di->width <= 8192 && (di->width % 2) == 0 && di->height >= 64 &&
+           di->height <= 8192 && in_range(di->refresh_hz, 20.0f, 500.0f) &&
+           in_range(di->ipd_m, 0.04f, 0.09f) && in_range(di->tan_left, 0.1f, 10.0f) &&
+           in_range(di->tan_right, 0.1f, 10.0f) && in_range(di->tan_up, 0.1f, 10.0f) &&
+           in_range(di->tan_down, 0.1f, 10.0f);
 }

@@ -20,6 +20,9 @@ void svb_config_defaults(svb_config *cfg)
     cfg->sensor_id = 0;
     cfg->world = SVB_WORLD_ENU_Z_UP;
     cfg->mount = SVB_MOUNT_LANDSCAPE_LEFT;
+    svb_pose_tracker_config_defaults(&cfg->tracker);
+    cfg->prediction_horizon_ms = 0;
+    cfg->shm_enabled = true;
     cfg->opentrack_enabled = true;
     snprintf(cfg->opentrack_host, sizeof cfg->opentrack_host, "127.0.0.1");
     cfg->opentrack_port = 4242;
@@ -56,6 +59,18 @@ static bool parse_int(const char *v, long lo, long hi, long *out)
         return false;
     }
     *out = n;
+    return true;
+}
+
+static bool parse_float(const char *v, double lo, double hi, float *out)
+{
+    char *end = NULL;
+    errno = 0;
+    const double d = strtod(v, &end);
+    if (errno != 0 || end == v || *end != '\0' || !(d >= lo && d <= hi)) {
+        return false;
+    }
+    *out = (float)d;
     return true;
 }
 
@@ -117,6 +132,35 @@ static bool apply(svb_config *c, const char *section, const char *name, const ch
     }
     if (KEY("orientation", "mount")) {
         return svb_mount_from_str(v, &c->mount);
+    }
+    if (KEY("filter", "enabled")) {
+        return parse_bool(v, &c->tracker.filter_enabled);
+    }
+    if (KEY("filter", "min_cutoff_hz")) {
+        return parse_float(v, 0.01, 100.0, &c->tracker.min_cutoff_hz);
+    }
+    if (KEY("filter", "beta")) {
+        return parse_float(v, 0.0, 100.0, &c->tracker.beta);
+    }
+    if (KEY("filter", "velocity_cutoff_hz")) {
+        return parse_float(v, 0.1, 500.0, &c->tracker.velocity_cutoff_hz);
+    }
+    if (KEY("prediction", "horizon_ms")) {
+        if (!parse_int(v, 0, 200, &n)) {
+            return false;
+        }
+        c->prediction_horizon_ms = (int)n;
+        return true;
+    }
+    if (KEY("prediction", "max_ms")) {
+        if (!parse_int(v, 0, 200, &n)) {
+            return false;
+        }
+        c->tracker.max_predict_us = n * 1000;
+        return true;
+    }
+    if (KEY("shared_memory", "enabled")) {
+        return parse_bool(v, &c->shm_enabled);
     }
     if (KEY("opentrack", "enabled")) {
         return parse_bool(v, &c->opentrack_enabled);

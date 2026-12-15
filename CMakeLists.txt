@@ -13,6 +13,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(SVB_BUILD_TESTS "Build unit tests (needs cmocka)" ON)
 option(SVB_BUILD_FUZZERS "Build libFuzzer targets (clang only)" OFF)
 option(SVB_BUILD_TOOLS "Build developer tools (client simulator, pose mark tool)" ON)
+option(SVB_BUILD_DRIVER "Build the SteamVR driver (C++ layer)" ON)
 option(SVB_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ON)
 option(SVB_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 

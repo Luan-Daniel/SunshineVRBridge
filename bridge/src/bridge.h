@@ -11,6 +11,8 @@
 #include "opentrack.h"
 #include "session.h"
 #include "svb/orientation.h"
+#include "svb/pose_tracker.h"
+#include "svb/shared_pose.h"
 
 /* Text commands accepted on the loopback control port. */
 #define SVB_CMD_RECENTER "recenter"
@@ -23,13 +25,15 @@ typedef struct svb_bridge {
     svb_udp control_sock;
     svb_session session;
     svb_orientation orient;
+    svb_pose_tracker tracker;
+    svb_shm shm;
+    bool shm_open;
     svb_opentrack_out opentrack;
     bool opentrack_open;
     svb_quat last_head;
     uint64_t last_pose_id;
     volatile sig_atomic_t *stop_flag;
     int64_t next_stats_us;
-    uint64_t poses_at_last_stats;
 } svb_bridge;
 
 svb_status svb_bridge_init(svb_bridge *b, const svb_config *cfg, volatile sig_atomic_t *stop_flag);

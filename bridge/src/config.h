@@ -6,6 +6,7 @@
 
 #include "log.h"
 #include "svb/orientation.h"
+#include "svb/pose_tracker.h"
 #include "svb/status.h"
 
 enum { SVB_CFG_STR_MAX = 256 };
@@ -24,6 +25,13 @@ typedef struct svb_config {
     /* [orientation] */
     svb_world_frame world;
     svb_mount mount;
+
+    /* [filter] and [prediction] */
+    svb_pose_tracker_config tracker;
+    int prediction_horizon_ms; /* OpenTrack output only; the driver predicts itself */
+
+    /* [shared_memory] */
+    bool shm_enabled;
 
     /* [opentrack] */
     bool opentrack_enabled;

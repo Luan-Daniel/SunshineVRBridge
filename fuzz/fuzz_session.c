@@ -29,7 +29,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         init = 1;
     }
     svb_session s;
-    const svb_session_callbacks cb = {NULL, on_send, NULL, NULL, NULL};
+    const svb_session_callbacks cb = {NULL, on_send, NULL, NULL, NULL, NULL};
     svb_session_init(&s, &cb, 1000, 10000, 0);
     int64_t now = 0;
     size_t pos = 0;

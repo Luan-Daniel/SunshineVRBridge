@@ -17,15 +17,28 @@ jobs:
           "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
           echo "VCPKG_ROOT=$RUNNER_TEMP/vcpkg" >> "$GITHUB_ENV"
       - name: Format check
-        run: clang-format --dry-run --Werror $(git ls-files '*.c' '*.h')
+        run: clang-format --dry-run --Werror $(git ls-files '*.c' '*.h' '*.cpp' ':!third_party')
       - name: Configure (debug, sanitizers)
         run: cmake --preset linux-debug
       - name: Build
         run: cmake --build --preset linux-debug
       - name: Test
         run: ctest --preset linux-debug
+      - name: Build release
+        run: |
+          cmake --preset linux-release
+          cmake --build --preset linux-release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sunshinevrbridge-linux
+          path: |
+            build/linux-release/bridge/sunshinevrbridge
+            build/linux-release/tools/svb_simclient
+            build/linux-release/tools/svb_shmdump
+            build/linux-release/sunshinevr/
+            config/sunshinevrbridge.ini
       - name: clang-tidy
-        run: clang-tidy -p build/linux-debug --warnings-as-errors='*' core/src/*.c bridge/src/*.c driver/posemark/main.c driver/posemark/pgm.c tools/*.c
+        run: clang-tidy -p build/linux-debug --warnings-as-errors='*' core/src/*.c bridge/src/*.c driver/posemark/main.c driver/posemark/pgm.c driver/src/svbd_core.c driver/src/svbd_tracking.c driver/src/svbd_presenter_null.c tools/*.c
       - name: Fuzz (smoke, 60 s each)
         run: |
           cmake --preset linux-fuzz -DSVB_BUILD_TESTS=OFF
@@ -59,4 +72,6 @@ jobs:
             build/windows-msvc/bridge/Release/sunshinevrbridge.exe
             build/windows-msvc/driver/Release/svb_posemark.exe
             build/windows-msvc/tools/Release/svb_simclient.exe
+            build/windows-msvc/tools/Release/svb_shmdump.exe
+            build/windows-msvc/sunshinevr/
             config/sunshinevrbridge.ini
