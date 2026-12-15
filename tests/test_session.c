@@ -254,5 +254,10 @@ int main(void)
         cmocka_unit_test_setup(test_garbage_counted, setup),
     };
     svb_log_set_level(SVB_LOG_OFF);
-    return cmocka_run_group_tests(tests, NULL, NULL);
+    if (svb_net_init() != SVB_OK) { /* WSAStartup, needed for address parsing on Windows */
+        return 1;
+    }
+    const int failed = cmocka_run_group_tests(tests, NULL, NULL);
+    svb_net_cleanup();
+    return failed;
 }

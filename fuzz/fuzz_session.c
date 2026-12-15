@@ -23,6 +23,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     static svb_addr senders[2];
     if (!init) {
         svb_log_set_level(SVB_LOG_OFF);
+        (void)svb_net_init();
         svb_addr_resolve("127.0.0.1", 1111, &senders[0]);
         svb_addr_resolve("127.0.0.1", 2222, &senders[1]);
         init = 1;
