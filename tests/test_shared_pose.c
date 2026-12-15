@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "svb/atomics.h"
 #include "svb/clock.h"
 #include "svb/shared_pose.h"
 #include "test_util.h"
@@ -103,8 +104,15 @@ static void test_no_torn_reads(void **state)
     g_stop = 0;
     pthread_t th;
     assert_int_equal(pthread_create(&th, NULL, writer_thread, NULL), 0);
+    /* Wait for the writer to start, then race it for a bounded time: on a
+     * loaded CI runner the thread may start late. */
+    const int64_t deadline = svb_clock_now_us() + 5000000;
+    while (svb_load_acquire_u64(&g_block.write_count) == 0 && svb_clock_now_us() < deadline) {
+    }
     long reads = 0;
-    for (int i = 0; i < 200000; i++) {
+    long attempts = 0;
+    while ((attempts < 200000 || reads < 100) && svb_clock_now_us() < deadline) {
+        attempts++;
         svb_pose_state out;
         if (svb_shared_read_latest(&g_block, &out)) {
             reads++;
