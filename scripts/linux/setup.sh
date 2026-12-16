@@ -190,7 +190,9 @@ steamvr_dir() {
 }
 
 registered_drivers() {
-    [ -f "$openvrpaths" ] && json_edit get "$openvrpaths" external_drivers 2>/dev/null || true
+    if [ -f "$openvrpaths" ]; then
+        json_edit get "$openvrpaths" external_drivers 2>/dev/null || true
+    fi
 }
 
 steam_config_file() {
@@ -266,7 +268,7 @@ install_files() {
     if [ "$(readlink -f "$package_root")" = "$(readlink -f "$prefix" 2>/dev/null || echo "$prefix")" ]; then
         ok "running from the install folder, nothing to copy"
     else
-        [ -x "$prefix/bin/sunshinevrbridge" ] && "$prefix/bin/sunshinevrbridge" --stop >/dev/null 2>&1 || true
+        if [ -x "$prefix/bin/sunshinevrbridge" ]; then "$prefix/bin/sunshinevrbridge" --stop >/dev/null 2>&1 || true; fi
         mkdir -p "$prefix"
         local item
         for item in bin etc sunshinevr scripts docs LICENSE README.md; do
@@ -457,7 +459,7 @@ do_uninstall() {
         set_forced_driver null
     fi
     step "Files"
-    [ -x "$prefix/bin/sunshinevrbridge" ] && "$prefix/bin/sunshinevrbridge" --stop >/dev/null 2>&1 || true
+    if [ -x "$prefix/bin/sunshinevrbridge" ]; then "$prefix/bin/sunshinevrbridge" --stop >/dev/null 2>&1 || true; fi
     if [ -d "$prefix" ]; then rm -rf "${prefix:?}" && ok "deleted $prefix"; fi
     if [ "$purge" -eq 1 ]; then
         rm -rf "${config_dir:?}" "${state_dir:?}" && ok "deleted $config_dir and $state_dir"
