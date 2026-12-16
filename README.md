@@ -29,6 +29,14 @@ M4:  phone --UDP 6970--> sunshinevrbridge --shared memory--> driver_sunshinevr (
 Both outputs can run at the same time. VRto3D needs `"use_open_track": true` and
 `"open_track_port": 4242`. Our driver is described in [docs/driver.md](docs/driver.md).
 
+## Setting it up
+
+**[docs/setup.md](docs/setup.md)** is the step-by-step guide for Apollo, Vibepollo, Vibeshine,
+Sunshine and other forks, phone included. In short: extract the package and run
+`setup.cmd` (Windows) or `scripts/setup.sh` (Linux). It installs the bridge, registers the
+SteamVR driver, opens the firewall port and adds a **VR (SteamVR)** app to every streaming host
+it finds; `-Check` / `--check` reports what is missing.
+
 ## Building
 
 Requirements: CMake 3.25+, a C17 compiler (MSVC 2022, GCC 11+ or Clang 14+), a C++17 compiler
@@ -74,8 +82,9 @@ sunshinevrbridge --status
 sunshinevrbridge --stop         # for the Sunshine/Apollo "undo" command
 ```
 
-In a Sunshine/Apollo app profile, use `sunshinevrbridge --config ...` as a detached
-prep command and `sunshinevrbridge --stop` as its undo command.
+The setup script's **VR (SteamVR)** app runs `scripts/vr-session` with `start` as a detached
+command (bridge, wait for the phone, SteamVR) and `stop` as its undo command; see
+[docs/setup.md](docs/setup.md) to add it by hand.
 
 ### Orientation
 
@@ -107,7 +116,8 @@ tools/      client simulator, shared memory dump, x264 pose mark check
 tests/      cmocka unit tests
 fuzz/       libFuzzer targets
 protocol/   test vectors shared with moonlightVRmod
-docs/       protocol.md, pose-mark.md, driver.md, linux.md
+docs/       setup.md, protocol.md, pose-mark.md, driver.md, linux.md
+scripts/    setup and session scripts (windows/: PowerShell, linux/: bash)
 config/     sample configuration
 ```
 
@@ -123,4 +133,4 @@ API demands it (the OpenVR interfaces), with all logic in C.
 
 ## License
 
-Not decided yet (see "Decisões em aberto" in the roadmap).
+MIT, see [LICENSE](LICENSE). `third_party/openvr/openvr_driver.h` is BSD-3-Clause.

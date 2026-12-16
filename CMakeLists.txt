@@ -36,3 +36,15 @@ endif()
 if(SVB_BUILD_FUZZERS)
     add_subdirectory(fuzz)
 endif()
+
+# ---- Release package ------------------------------------------------------------
+# cmake --install <build> [--config Release] --prefix <dir> lays out what users unpack:
+#   bin/ etc/ sunshinevr/ scripts/ docs/ LICENSE README.md (+ setup.cmd on Windows)
+install(FILES LICENSE README.md DESTINATION .)
+install(DIRECTORY docs/ DESTINATION docs)
+if(WIN32)
+    install(FILES scripts/windows/setup.ps1 scripts/windows/vr-session.ps1 DESTINATION scripts)
+    install(FILES scripts/windows/setup.cmd DESTINATION .)
+else()
+    install(PROGRAMS scripts/linux/setup.sh scripts/linux/vr-session.sh DESTINATION scripts)
+endif()

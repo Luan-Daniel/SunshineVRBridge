@@ -28,15 +28,16 @@ jobs:
         run: |
           cmake --preset linux-release
           cmake --build --preset linux-release
+          cmake --install build/linux-release --prefix dist
+      - name: Check setup scripts
+        run: |
+          shellcheck scripts/linux/*.sh tests/scripts/*.sh
+          bash tests/scripts/test_setup_sh.sh dist
+          pwsh -NoProfile -File tests/scripts/test_setup_json.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: sunshinevrbridge-linux
-          path: |
-            build/linux-release/bridge/sunshinevrbridge
-            build/linux-release/tools/svb_simclient
-            build/linux-release/tools/svb_shmdump
-            build/linux-release/sunshinevr/
-            config/sunshinevrbridge.ini
+          path: dist/
       - name: clang-tidy
         run: clang-tidy -p build/linux-debug --warnings-as-errors='*' core/src/*.c bridge/src/*.c driver/posemark/main.c driver/posemark/pgm.c driver/src/svbd_core.c driver/src/svbd_tracking.c driver/src/svbd_presenter_null.c tools/*.c
       - name: Fuzz (smoke, 60 s each)
@@ -64,14 +65,24 @@ jobs:
       - name: Test
         run: ctest --preset windows-msvc
       - name: Build release
-        run: cmake --build --preset windows-msvc-release
+        run: |
+          cmake --build --preset windows-msvc-release
+          cmake --install build/windows-msvc --config Release --prefix dist
+      - name: Check setup scripts
+        shell: powershell
+        run: |
+          # Windows PowerShell 5.1 is what users run: parse the scripts with it.
+          $failed = $false
+          foreach ($f in Get-ChildItem scripts\windows\*.ps1) {
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$errors)
+            foreach ($e in $errors) { Write-Host "$($f.Name):$($e.Extent.StartLineNumber): $($e.Message)"; $failed = $true }
+          }
+          if ($failed) { exit 1 }
+          & dist\scripts\setup.ps1 -PrintAppJson -InstallDir "$PWD\dist" | ConvertFrom-Json | Out-Null
+          & tests\scripts\test_setup_json.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       - uses: actions/upload-artifact@v4
         with:
           name: sunshinevrbridge-windows
-          path: |
-            build/windows-msvc/bridge/Release/sunshinevrbridge.exe
-            build/windows-msvc/driver/Release/svb_posemark.exe
-            build/windows-msvc/tools/Release/svb_simclient.exe
-            build/windows-msvc/tools/Release/svb_shmdump.exe
-            build/windows-msvc/sunshinevr/
-            config/sunshinevrbridge.ini
+          path: dist/
