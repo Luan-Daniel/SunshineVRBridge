@@ -12,3 +12,5 @@ svb_target_defaults(svb_simclient)
 add_executable(svb_shmdump svb_shmdump.c)
 target_link_libraries(svb_shmdump PRIVATE svb::core)
 svb_target_defaults(svb_shmdump)
+
+install(TARGETS svb_simclient svb_shmdump RUNTIME DESTINATION bin)
