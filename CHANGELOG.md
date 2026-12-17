@@ -9,6 +9,8 @@
 - Defaults after Gil's tests: `[render] mark_strip = true` (the app hides the seam) and
   `steamvr_prediction = false` (SteamVR's prediction added jitter in slow turns; the phone's
   reprojection alone was smooth).
+- With `steamvr_prediction` on, the pose mark carries the frame index (RENDER_INFO flag bit 1)
+  instead of the pose ID, so each frame has a unique key for its FRAME_POSE.
 - With `steamvr_prediction` on, the sample age reported to SteamVR is averaged, so network
   jitter no longer becomes pose jitter.
 

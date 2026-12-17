@@ -20,6 +20,7 @@
 #endif
 
 #include "svb/clock.h"
+#include "svb/pose_protocol.h"
 #include "svb/shared_frame.h"
 #include "svb/shared_pose.h"
 #include "svbd.h"
@@ -403,7 +404,10 @@ class Hmd final : public vr::ITrackedDeviceServerDriver,
                                        found, m.delta,   m.prediction_s};
             svb_frame_write(frame_shm_.block, &f);
         }
-        svbd_presenter_present(presenter_, sync, m.pose_id);
+        // With SteamVR's prediction several frames share a pose ID, each with
+        // its own delta: the mark then carries the frame index, unique per
+        // frame, and FRAME_POSE maps it to the pose and delta.
+        svbd_presenter_present(presenter_, sync, settings_.steamvr_prediction ? frame : m.pose_id);
         MaybeLogStats();
     }
 
@@ -478,7 +482,9 @@ class Hmd final : public vr::ITrackedDeviceServerDriver,
         if (cell && win_w && win_w != stream_w) {
             cell = (cell * stream_w + win_w / 2u) / win_w;
         }
-        const svb_render_info r = {v.width, v.height, v.y, cell, settings_.fov};
+        const uint32_t flags =
+            settings_.steamvr_prediction ? uint32_t{SVB_RENDER_INFO_MARK_FRAME_INDEX} : 0u;
+        const svb_render_info r = {flags, v.width, v.height, v.y, cell, settings_.fov};
         svb_frame_write_render(frame_shm_.block, &r);
     }
 

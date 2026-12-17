@@ -127,7 +127,8 @@ typedef struct svb_display_info {
 } svb_display_info;
 
 enum svb_render_info_flags {
-    SVB_RENDER_INFO_FRAME_POSES = 1u << 0, /* FRAME_POSE packets follow for every frame */
+    SVB_RENDER_INFO_FRAME_POSES = 1u << 0,      /* FRAME_POSE packets follow for every frame */
+    SVB_RENDER_INFO_MARK_FRAME_INDEX = 1u << 1, /* the mark carries frame_index, not pose_id */
 };
 
 /* What the SteamVR driver renders (bridge -> client): the eye images are

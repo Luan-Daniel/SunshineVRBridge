@@ -71,7 +71,7 @@ void svb_frame_write_render(svb_frame_block *b, const svb_render_info *r)
     ve->eye_height = clamp_u16(r->eye_height);
     ve->image_top = clamp_u16(r->image_top);
     ve->mark_cell_px = clamp_u16(r->mark_cell_px);
-    ve->flags = 0;
+    ve->flags = r->flags;
     ve->fov_tan[0] = r->fov.tan_outer;
     ve->fov_tan[1] = r->fov.tan_inner;
     ve->fov_tan[2] = r->fov.tan_up;
@@ -92,6 +92,7 @@ bool svb_frame_read_render(const svb_frame_block *b, svb_render_info *out)
         }
         const volatile svb_frame_render *ve = e;
         svb_render_info r;
+        r.flags = ve->flags;
         r.eye_width = ve->eye_width;
         r.eye_height = ve->eye_height;
         r.image_top = ve->image_top;

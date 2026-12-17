@@ -58,7 +58,7 @@ typedef struct svb_frame_render {
     uint16_t eye_height;
     uint16_t image_top;    /* rows above the eye images (pose mark strip), 0 = none */
     uint16_t mark_cell_px; /* 0 = no pose mark */
-    uint32_t flags;        /* reserved */
+    uint32_t flags;        /* SVB_RENDER_INFO_* bits the driver sets (pose_protocol.h) */
     float fov_tan[4];      /* outer, inner, up, down tangents, left eye */
 } svb_frame_render;
 
@@ -92,6 +92,7 @@ typedef struct svb_frame_state {
 } svb_frame_state;
 
 typedef struct svb_render_info {
+    uint32_t flags; /* SVB_RENDER_INFO_MARK_FRAME_INDEX */
     uint32_t eye_width;
     uint32_t eye_height;
     uint32_t image_top;
