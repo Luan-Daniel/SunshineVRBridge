@@ -61,6 +61,7 @@ typedef struct svbd_settings {
     bool pose_mark;      /* stamp the pose ID in the top-left corner of the stream */
     uint32_t mark_cell_px;
     bool mark_strip;           /* keep the top rows for the mark; eyes start below them */
+    bool mark_alternate;       /* invert the mark every other frame (encoder never skips it) */
     bool steamvr_prediction;   /* report velocity and sample age so SteamVR predicts */
     float vsync_to_photons_ms; /* Prop_SecondsFromVsyncToPhotons: SteamVR predicts this far */
     int32_t stale_ms;          /* older poses mark the HMD as "running out of range" */

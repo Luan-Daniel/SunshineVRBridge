@@ -51,6 +51,7 @@ void svbd_settings_defaults(svbd_settings *s)
     s->pose_mark = true;
     s->mark_cell_px = 16;
     s->mark_strip = false;
+    s->mark_alternate = true;
     s->steamvr_prediction = true;
     s->vsync_to_photons_ms = 11.0f;
     s->stale_ms = 100;

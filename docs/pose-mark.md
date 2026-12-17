@@ -21,6 +21,14 @@ The reader averages the central half of each cell, so blur at the cell edges doe
 The C code is in [`core/src/pose_mark.c`](../core/src/pose_mark.c); the client reimplements
 the reader in a shader.
 
+## Alternating with the inverse
+
+Since 0.2.1 the driver draws the mark inverted (black and white swapped) on every other frame
+(`mark_alternate`, default on). The mark's macroblocks then change on every frame, so the
+encoder cannot leave a stale mark when the rest of the image barely moves (slow head turns),
+which showed up as reprojection jitter. Readers accept both: the calibration cells read
+`0 1 0 1 1 0 1 0` for an inverted mark, and every bit is complemented.
+
 ## Where it goes, and the strip option
 
 The mark sits at stream (0, 0), the top-left corner of the left eye: with a Cardboard-style

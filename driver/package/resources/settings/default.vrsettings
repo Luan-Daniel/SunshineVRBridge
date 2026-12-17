@@ -13,6 +13,7 @@
         "extend_desktop": true,
         "direct_mode": true,
         "pose_mark": true,
+        "mark_alternate": true,
         "mark_cell_px": 16,
         "prediction_ms": 0,
         "stale_ms": 100

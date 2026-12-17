@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1 (2026-12-17)
+
+- The driver draws the pose mark inverted on every other frame (`mark_alternate`, default on),
+  so the video encoder can no longer repeat a stale mark during slow head turns.
+  moonlightVRmod PR 7 (commit 8dc2ce7 or later) reads both forms.
+- `svb_posemark decode` and the core reader accept the inverted mark.
+
 ## 0.2.0 (2026-12-17)
 
 Bridge

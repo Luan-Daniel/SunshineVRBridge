@@ -53,6 +53,7 @@ override in `steamvr.vrsettings`):
 | `direct_mode` | true | draw the frames ourselves (Windows); false = SteamVR's own window (extended mode) |
 | `pose_mark` | true | stamp the pose ID in the top-left corner of the stream |
 | `mark_cell_px` | 16 | pose mark cell size (12 x 4 cells) |
+| `mark_alternate` | true | draw the mark inverted on every other frame, so the encoder never repeats a stale mark |
 | `mark_strip` | false | keep the top rows for the mark, eyes below ([pose-mark.md](pose-mark.md)); the bridge's `[render] mark_strip` wins |
 | `steamvr_prediction` | true | report the angular velocity and the sample's age so SteamVR predicts (below); false = zero velocity |
 | `vsync_to_photons_ms` | 11 | `Prop_SecondsFromVsyncToPhotons`: how far past vsync SteamVR predicts |

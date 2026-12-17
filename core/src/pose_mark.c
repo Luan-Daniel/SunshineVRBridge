@@ -88,6 +88,7 @@ svb_status svb_mark_decode_gray(const uint8_t *pixels, size_t stride, int cell_p
         means[i] = cell_mean(pixels, stride, cell_px, i / SVB_MARK_COLS, i % SVB_MARK_COLS);
     }
 
+    out->inverted = false;
     int white_sum = 0, black_sum = 0, whites = 0, blacks = 0;
     for (int i = 0; i < SVB_MARK_CALIB_BITS; i++) {
         if (k_calib[i]) {
@@ -98,8 +99,17 @@ svb_status svb_mark_decode_gray(const uint8_t *pixels, size_t stride, int cell_p
             blacks++;
         }
     }
-    const int white = white_sum / whites;
-    const int black = black_sum / blacks;
+    int white = white_sum / whites;
+    int black = black_sum / blacks;
+    if (black - white >= SVB_MARK_MIN_CONTRAST) {
+        /* Inverted mark: read the cells as their complement. */
+        for (int i = 0; i < SVB_MARK_CELLS; i++) {
+            means[i] = 255 - means[i];
+        }
+        white = 255 - white;
+        black = 255 - black;
+        out->inverted = true;
+    }
     out->contrast = white - black;
     if (out->contrast < SVB_MARK_MIN_CONTRAST) {
         return SVB_ERR_PROTOCOL;

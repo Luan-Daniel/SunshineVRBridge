@@ -99,6 +99,7 @@ void read_settings(svbd_settings &s)
         s.mark_cell_px = static_cast<uint32_t>(cell);
     }
     s.mark_strip = get_b("mark_strip", s.mark_strip);
+    s.mark_alternate = get_b("mark_alternate", s.mark_alternate);
     s.steamvr_prediction = get_b("steamvr_prediction", s.steamvr_prediction);
     const float photons = get_f("vsync_to_photons_ms", s.vsync_to_photons_ms);
     if (photons >= 0.0f && photons <= 200.0f) {

@@ -16,6 +16,7 @@
 #ifndef SVB_POSE_MARK_H
 #define SVB_POSE_MARK_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -48,11 +49,13 @@ typedef struct svb_mark_result {
     uint32_t pose_id;
     int contrast;   /* white mean - black mean of the calibration cells */
     int min_margin; /* smallest distance of any cell mean to the threshold */
+    bool inverted;  /* drawn white-on-black swapped (the driver alternates every frame) */
 } svb_mark_result;
 
 /* Read a mark at (0,0) of an 8-bit grayscale image (luma). Each cell is
- * sampled over its central half. Returns SVB_ERR_PROTOCOL if the calibration
- * pattern or contrast is wrong and SVB_ERR_CHECKSUM if the CRC fails. */
+ * sampled over its central half. An inverted mark (black and white swapped,
+ * calibration reads 0 1 0 1 1 0 1 0) is read too and reported in inverted. Returns SVB_ERR_PROTOCOL
+ * if the calibration pattern or contrast is wrong and SVB_ERR_CHECKSUM if the CRC fails. */
 svb_status svb_mark_decode_gray(const uint8_t *pixels, size_t stride, int cell_px,
                                 svb_mark_result *out);
 
