@@ -1,0 +1,31 @@
+# Changelog
+
+## 0.2.0 (2026-12-17)
+
+Bridge
+- `[render]` section: field of view `symmetric` (default, as before), `asymmetric` (the phone's
+  lens FOV) or `custom` (per-side angles), plus `overscan` for a reprojection margin and
+  `mark_strip` to give the pose mark its own rows above the image.
+- New bridge -> phone packets RENDER_INFO (what the driver really renders) and FRAME_POSE (the
+  rotation each frame was rendered with), protocol v2 (docs/protocol.md).
+- `--port` and `--control-port` override the ini; `--prepare-display` switches Windows to
+  Extend before the host starts capturing.
+
+Driver
+- No own prediction any more (`prediction_ms` removed): the pose goes to SteamVR with its
+  angular velocity and sample age, SteamVR predicts, and the driver tells the phone the exact
+  rotation each frame used (`steamvr_prediction`, `vsync_to_photons_ms`).
+- Asymmetric FOV, from the bridge or from `fov_outer/inner/up/down_deg`.
+- Direct mode draws every layer the compositor submits (scene + overlays) instead of only the
+  first, and advances a shared swap texture set once per frame instead of once per eye.
+- Layer and frame diagnostics in `vrserver.txt` (docs/driver.md, "Reading the log").
+- Render info and frame poses published in a second shared memory block,
+  `sunshineVRbridge-frame-v1` (driver -> bridge).
+
+Setup
+- The VR app's prep command runs `vr-session prepare` (switch to Extend before capture).
+- Ports and FOV documented in docs/setup.md (8.1, 8.2).
+
+## 0.1.0 (2026-12-16)
+
+First test build: bridge P1-P3, driver D0-D1, setup scripts, monitor choice.

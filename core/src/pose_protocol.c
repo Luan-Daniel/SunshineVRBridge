@@ -182,6 +182,34 @@ static svb_status decode_body(int32_t type, svb_reader *r, svb_packet *p)
         st = svb_display_info_valid(di) ? SVB_OK : SVB_ERR_PROTOCOL;
         break;
     }
+    case SVB_PKT_EXT_RENDER_INFO: {
+        svb_render_info_pkt *ri = &p->u.render_info;
+        ri->eye_width = svb_read_u16(r);
+        ri->eye_height = svb_read_u16(r);
+        ri->image_top = svb_read_u16(r);
+        ri->mark_cell_px = svb_read_u16(r);
+        ri->flags = svb_read_u32(r);
+        ri->tan_outer = svb_read_f32(r);
+        ri->tan_inner = svb_read_f32(r);
+        ri->tan_up = svb_read_f32(r);
+        ri->tan_down = svb_read_f32(r);
+        break;
+    }
+    case SVB_PKT_EXT_FRAME_POSE: {
+        svb_frame_pose *fp = &p->u.frame_pose;
+        fp->pose_id = svb_read_u64(r);
+        fp->frame_index = svb_read_u64(r);
+        const float x = svb_read_f32(r);
+        const float y = svb_read_f32(r);
+        const float z = svb_read_f32(r);
+        const float w = svb_read_f32(r);
+        fp->prediction_s = finite_or_zero(svb_read_f32(r));
+        if (r->err) {
+            return SVB_ERR_PROTOCOL;
+        }
+        st = quat_checked(x, y, z, w, &fp->delta);
+        break;
+    }
     default:
         /* Unknown or not needed by the bridge: keep the type only. */
         break;
@@ -457,6 +485,34 @@ void svb_bundle_add_display_info(svb_bundle_writer *w, const svb_display_info *d
     svb_write_f32(&iw, di->tan_right);
     svb_write_f32(&iw, di->tan_up);
     svb_write_f32(&iw, di->tan_down);
+    bundle_inner_end(w, &iw);
+}
+
+void svb_bundle_add_render_info(svb_bundle_writer *w, const svb_render_info_pkt *ri)
+{
+    svb_writer iw = bundle_inner_begin(w, SVB_PKT_EXT_RENDER_INFO);
+    svb_write_u16(&iw, ri->eye_width);
+    svb_write_u16(&iw, ri->eye_height);
+    svb_write_u16(&iw, ri->image_top);
+    svb_write_u16(&iw, ri->mark_cell_px);
+    svb_write_u32(&iw, ri->flags);
+    svb_write_f32(&iw, ri->tan_outer);
+    svb_write_f32(&iw, ri->tan_inner);
+    svb_write_f32(&iw, ri->tan_up);
+    svb_write_f32(&iw, ri->tan_down);
+    bundle_inner_end(w, &iw);
+}
+
+void svb_bundle_add_frame_pose(svb_bundle_writer *w, const svb_frame_pose *fp)
+{
+    svb_writer iw = bundle_inner_begin(w, SVB_PKT_EXT_FRAME_POSE);
+    svb_write_u64(&iw, fp->pose_id);
+    svb_write_u64(&iw, fp->frame_index);
+    svb_write_f32(&iw, fp->delta.x);
+    svb_write_f32(&iw, fp->delta.y);
+    svb_write_f32(&iw, fp->delta.z);
+    svb_write_f32(&iw, fp->delta.w);
+    svb_write_f32(&iw, fp->prediction_s);
     bundle_inner_end(w, &iw);
 }
 

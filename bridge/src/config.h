@@ -7,6 +7,7 @@
 #include "log.h"
 #include "svb/orientation.h"
 #include "svb/pose_tracker.h"
+#include "svb/render_fov.h"
 #include "svb/status.h"
 
 enum { SVB_CFG_STR_MAX = 256 };
@@ -36,6 +37,10 @@ typedef struct svb_config {
     /* [display]: passed to the driver through the shared memory */
     char display_target[32]; /* svb_display_target_parse text */
     bool display_extend;     /* switch Windows from "Duplicate" to "Extend" if needed */
+
+    /* [render]: what the SteamVR driver renders, passed through the shared memory */
+    svb_fov_config fov;
+    bool mark_strip; /* keep the top rows of the stream for the pose mark */
 
     /* [opentrack] */
     bool opentrack_enabled;

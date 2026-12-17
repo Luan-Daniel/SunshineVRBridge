@@ -3,6 +3,7 @@
 
 #include "svb/atomics.h"
 #include "svb/clock.h"
+#include "svb/shared_frame.h"
 #include "svb/shared_pose.h"
 #include "test_util.h"
 
@@ -83,6 +84,92 @@ static void test_platform_mapping(void **state)
     assert_int_equal(svb_shm_open(&missing, "svb-test-does-not-exist"), SVB_ERR_IO);
 }
 
+static void test_render_section(void **state)
+{
+    (void)state;
+    svb_shared_init(&g_block);
+    svb_render_state r;
+    assert_false(svb_shared_read_render(&g_block, &r)); /* older bridge: all zero */
+    const svb_render_state w = {true, {1.0f, 0.9f, 1.1f, 1.2f}, true};
+    svb_shared_write_render(&g_block, &w);
+    assert_true(svb_shared_read_render(&g_block, &r));
+    assert_true(r.fov_set && r.mark_strip);
+    assert_true(r.fov.tan_inner == 0.9f && r.fov.tan_down == 1.2f);
+    /* An invalid FOV is not passed on. */
+    const svb_render_state bad = {true, {0.0f, 0.9f, 1.1f, 1.2f}, false};
+    svb_shared_write_render(&g_block, &bad);
+    assert_true(svb_shared_read_render(&g_block, &r));
+    assert_false(r.fov_set);
+}
+
+static svb_frame_block g_frames;
+
+static void test_frame_channel(void **state)
+{
+    (void)state;
+    svb_frame_init(&g_frames);
+    assert_true(svb_frame_valid(&g_frames));
+    svb_render_info ri;
+    assert_false(svb_frame_read_render(&g_frames, &ri));
+    const svb_render_info w = {1200, 1016, 64, 16, {1.0f, 0.9f, 1.1f, 1.2f}};
+    svb_frame_write_render(&g_frames, &w);
+    assert_true(svb_frame_read_render(&g_frames, &ri));
+    assert_int_equal(ri.eye_height, 1016);
+    assert_int_equal(ri.image_top, 64);
+    assert_true(ri.fov.tan_up == 1.1f);
+
+    uint64_t cursor = 0;
+    svb_frame_state out[SVB_FRAME_RING];
+    assert_int_equal(svb_frame_read_new(&g_frames, &cursor, out, SVB_FRAME_RING), 0);
+    for (uint64_t i = 1; i <= 5; i++) {
+        const svb_frame_state f = {i, 100 + i, (int64_t)i * 11000, true, SVB_QUAT_IDENTITY, 0.02f};
+        svb_frame_write(&g_frames, &f);
+    }
+    assert_int_equal(svb_frame_read_new(&g_frames, &cursor, out, SVB_FRAME_RING), 5);
+    assert_int_equal(out[0].frame_index, 1);
+    assert_int_equal(out[4].pose_id, 105);
+    assert_true(out[4].matched);
+    assert_int_equal(svb_frame_heartbeat(&g_frames), 55000);
+    assert_int_equal(svb_frame_read_new(&g_frames, &cursor, out, SVB_FRAME_RING), 0);
+
+    /* A slow reader skips what the ring overwrote and keeps the newest. */
+    for (uint64_t i = 6; i <= 100; i++) {
+        const svb_frame_state f = {i, 100 + i, 0, false, SVB_QUAT_IDENTITY, 0.0f};
+        svb_frame_write(&g_frames, &f);
+    }
+    const size_t n = svb_frame_read_new(&g_frames, &cursor, out, SVB_FRAME_RING);
+    assert_int_equal(n, SVB_FRAME_RING - 1);
+    assert_int_equal(out[n - 1].frame_index, 100);
+    assert_false(out[n - 1].matched);
+
+    /* Driver restarted (count went back): read from the start again. */
+    svb_frame_init(&g_frames);
+    const svb_frame_state f = {1, 7, 0, true, SVB_QUAT_IDENTITY, 0.0f};
+    svb_frame_write(&g_frames, &f);
+    assert_int_equal(svb_frame_read_new(&g_frames, &cursor, out, SVB_FRAME_RING), 1);
+    assert_int_equal(out[0].pose_id, 7);
+}
+
+static void test_frame_mapping(void **state)
+{
+    (void)state;
+    char name[64];
+    snprintf(name, sizeof name, "svb-test-frame-%lld", (long long)svb_clock_now_us());
+    svb_frame_shm driver, bridge;
+    assert_int_equal(svb_frame_shm_open(&bridge, name), SVB_ERR_IO); /* not yet */
+    assert_int_equal(svb_frame_shm_create(&driver, name), SVB_OK);
+    assert_int_equal(svb_frame_shm_open(&bridge, name), SVB_OK);
+    assert_true(svb_frame_valid(bridge.block));
+    const svb_frame_state f = {1, 9, 0, true, SVB_QUAT_IDENTITY, 0.0f};
+    svb_frame_write(driver.block, &f);
+    uint64_t cursor = 0;
+    svb_frame_state out[4];
+    assert_int_equal(svb_frame_read_new(bridge.block, &cursor, out, 4), 1);
+    svb_frame_shm_close(&driver);
+    assert_false(svb_frame_valid(bridge.block));
+    svb_frame_shm_close(&bridge);
+}
+
 #ifndef _WIN32
 static volatile int g_stop;
 
@@ -129,8 +216,9 @@ static void test_no_torn_reads(void **state)
 int main(void)
 {
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(test_ring),
-        cmocka_unit_test(test_platform_mapping),
+        cmocka_unit_test(test_ring),           cmocka_unit_test(test_platform_mapping),
+        cmocka_unit_test(test_render_section), cmocka_unit_test(test_frame_channel),
+        cmocka_unit_test(test_frame_mapping),
 #ifndef _WIN32
         cmocka_unit_test(test_no_torn_reads),
 #endif

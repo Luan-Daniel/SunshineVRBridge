@@ -107,6 +107,32 @@ static void test_display(void **state)
     assert_false(c.display_extend);
 }
 
+static void test_render(void **state)
+{
+    (void)state;
+    svb_config c;
+    svb_config_defaults(&c);
+    assert_int_equal(c.fov.mode, SVB_FOV_SYMMETRIC);
+    assert_false(c.mark_strip);
+    char err[128];
+    assert_int_equal(svb_config_load_string(&c,
+                                            "[render]\nfov = custom\nfov_outer_deg = 52\n"
+                                            "fov_inner_deg = 41.5\nfov_up_deg = 48\n"
+                                            "fov_down_deg = 55\noverscan = 1.2\nmark_strip = yes\n",
+                                            err, sizeof err),
+                     SVB_OK);
+    assert_int_equal(c.fov.mode, SVB_FOV_CUSTOM);
+    assert_float_equal(c.fov.inner_deg, 41.5f, 1e-6f);
+    assert_float_equal(c.fov.overscan, 1.2f, 1e-6f);
+    assert_true(c.mark_strip);
+    assert_int_equal(svb_config_load_string(&c, "[render]\nfov = wide\n", err, sizeof err),
+                     SVB_ERR_CONFIG);
+    assert_int_equal(svb_config_load_string(&c, "[render]\nfov_outer_deg = 85\n", err, sizeof err),
+                     SVB_ERR_CONFIG);
+    assert_int_equal(svb_config_load_string(&c, "[render]\noverscan = 0.9\n", err, sizeof err),
+                     SVB_ERR_CONFIG);
+}
+
 static void test_shipped_config_loads(void **state)
 {
     (void)state;
@@ -122,11 +148,9 @@ static void test_shipped_config_loads(void **state)
 int main(void)
 {
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(test_defaults),
-        cmocka_unit_test(test_load),
-        cmocka_unit_test(test_errors),
-        cmocka_unit_test(test_display),
-        cmocka_unit_test(test_shipped_config_loads),
+        cmocka_unit_test(test_defaults), cmocka_unit_test(test_load),
+        cmocka_unit_test(test_errors),   cmocka_unit_test(test_display),
+        cmocka_unit_test(test_render),   cmocka_unit_test(test_shipped_config_loads),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

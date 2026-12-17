@@ -244,6 +244,30 @@ cmake --install build/linux-release --prefix dist        # dist/ is the package
 Windows: `cmake --preset windows-msvc`, `cmake --build --preset windows-msvc-release`,
 `cmake --install build/windows-msvc --config Release --prefix dist`.
 
+## 8.1 Ports
+
+| Port | Default | What | Change it with |
+|---|---|---|---|
+| UDP pose port | 6970 | the phone sends poses here (LAN) | `[network] listen_port` in the ini, or `sunshinevrbridge --port N`; the same number in moonlightVRmod's VR settings; `setup -Port N` (Windows) also writes the ini and the firewall rule |
+| UDP control port | 6971 | `--recenter`, `--status`, `--stop` (loopback only) | `[network] control_port`, or `--control-port N`; 0 turns it off. The session script reads it from the same ini |
+
+The ini is `C:\ProgramData\sunshineVRbridge\sunshinevrbridge.ini` on Windows and
+`~/.config/sunshinevrbridge/sunshinevrbridge.ini` on Linux. SlimeVR-Server keeps 6969.
+
+## 8.2 Field of view
+
+`[render]` in the ini decides what SteamVR renders for each eye (read when SteamVR starts):
+
+| `fov` | Renders |
+|---|---|
+| `symmetric` (default) | the phone's lens FOV, the wider side of each axis |
+| `asymmetric` | the phone's lens FOV as it is (less wasted image towards the nose) |
+| `custom` | `fov_outer_deg`, `fov_inner_deg`, `fov_up_deg`, `fov_down_deg`: half angles of the left eye (the right eye mirrors), for viewers whose QR profile is off |
+
+`overscan` (1.0 to 2.0) renders a margin past the lens edge, which the phone's reprojection
+shows when you turn your head quickly. `asymmetric`, `custom` and `overscan` need a
+moonlightVRmod that reads RENDER_INFO (it then maps the image with the FOV actually rendered).
+
 ## 9. Troubleshooting
 
 | Symptom | Check |
@@ -258,7 +282,8 @@ Windows: `cmake --preset windows-msvc`, `cmake --build --preset windows-msvc-rel
 | SteamVR opens in a normal window on the main screen | No monitor fits `[display] target`: `sunshinevrbridge --list-displays --config <ini>` shows the monitors and what the target picks; the SteamVR log (`vrserver.txt`, `sunshinevr` lines) says why. |
 | Black or wrong screen in the stream | The host captures another monitor than the driver draws on: with Sunshine point `output_name` at the monitor `--list-displays` picks, or set the target to the one Sunshine streams. |
 | Blurry image, no reprojection | The monitor is not the stream size and the host scales it (the SteamVR log says so): set that monitor to the stream size. |
-| A small black-and-white block in the top-left corner of the left eye | The pose mark (pose ID for reprojection, [pose-mark.md](pose-mark.md)). moonlightVRmod does not read it yet (reprojection is a later phase), so it shows, bent by the lens correction. To hide it until then: `"pose_mark": false` in the `driver_sunshinevr` section of `steamvr.vrsettings`. |
+| A small black-and-white block in the top-left corner of the left eye | The pose mark (pose ID for reprojection, [pose-mark.md](pose-mark.md)). A moonlightVRmod with reprojection hides it; `[render] mark_strip = true` moves it above the image. Without reprojection you can turn it off: `"pose_mark": false` in the `driver_sunshinevr` section of `steamvr.vrsettings`. |
+| First stream of the day shows the wrong screen | Windows was mirroring (Duplicate) and switched to Extend after the host had started capturing. The VR app's prep command (`vr-session prepare`) now switches before the capture starts: run setup again so the app gets it. |
 | The new app is not listed | Restart the host (service) or its web UI page; with a host in another folder use `-HostConfigDir`. |
 | UDP 6970 already in use | Another bridge or SlimeVR-Server: `setup -Check` names the program. |
 

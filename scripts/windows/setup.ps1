@@ -239,7 +239,7 @@ function New-AppEntry([string]$Dir, [bool]$WithUuid, [bool]$VirtualDisplay = $tr
     $app = [ordered]@{
         'name'     = $AppName
         'detached' = @("$base start")
-        'prep-cmd' = @([ordered]@{ 'do' = ''; 'undo' = "$base stop"; 'elevated' = $false })
+        'prep-cmd' = @([ordered]@{ 'do' = "$base prepare"; 'undo' = "$base stop"; 'elevated' = $false })
     }
     # The host's own virtual display, at the phone's resolution, without a client that asks
     # for it (Moonlight does not): Apollo "Always use Virtual Display" (virtual-display),

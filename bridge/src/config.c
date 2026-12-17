@@ -26,6 +26,8 @@ void svb_config_defaults(svb_config *cfg)
     cfg->shm_enabled = true;
     snprintf(cfg->display_target, sizeof cfg->display_target, "auto");
     cfg->display_extend = true;
+    svb_fov_config_defaults(&cfg->fov);
+    cfg->mark_strip = false;
     cfg->opentrack_enabled = true;
     snprintf(cfg->opentrack_host, sizeof cfg->opentrack_host, "127.0.0.1");
     cfg->opentrack_port = 4242;
@@ -174,6 +176,27 @@ static bool apply(svb_config *c, const char *section, const char *name, const ch
     }
     if (KEY("display", "extend")) {
         return parse_bool(v, &c->display_extend);
+    }
+    if (KEY("render", "fov")) {
+        return svb_fov_mode_parse(v, &c->fov.mode);
+    }
+    if (KEY("render", "fov_outer_deg")) {
+        return parse_float(v, SVB_FOV_MIN_DEG, SVB_FOV_MAX_DEG, &c->fov.outer_deg);
+    }
+    if (KEY("render", "fov_inner_deg")) {
+        return parse_float(v, SVB_FOV_MIN_DEG, SVB_FOV_MAX_DEG, &c->fov.inner_deg);
+    }
+    if (KEY("render", "fov_up_deg")) {
+        return parse_float(v, SVB_FOV_MIN_DEG, SVB_FOV_MAX_DEG, &c->fov.up_deg);
+    }
+    if (KEY("render", "fov_down_deg")) {
+        return parse_float(v, SVB_FOV_MIN_DEG, SVB_FOV_MAX_DEG, &c->fov.down_deg);
+    }
+    if (KEY("render", "overscan")) {
+        return parse_float(v, 1.0, 2.0, &c->fov.overscan);
+    }
+    if (KEY("render", "mark_strip")) {
+        return parse_bool(v, &c->mark_strip);
     }
     if (KEY("opentrack", "enabled")) {
         return parse_bool(v, &c->opentrack_enabled);

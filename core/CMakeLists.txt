@@ -11,7 +11,9 @@ add_library(svbcore STATIC
     src/pose_mark.c
     src/pose_protocol.c
     src/quat.c
+    src/render_fov.c
     src/running_stats.c
+    src/shared_frame.c
     src/shared_pose.c
     src/shm_platform.c
     src/status.c)

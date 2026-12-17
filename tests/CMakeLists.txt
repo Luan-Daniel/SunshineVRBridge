@@ -23,6 +23,7 @@ set(SVB_TESTS
     test_pose_tracker
     test_protocol
     test_quat
+    test_render_fov
     test_session
     test_shared_pose)
 

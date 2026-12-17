@@ -6,6 +6,10 @@
     Meant to be called by the "VR (SteamVR)" app that setup.ps1 adds to Sunshine, Apollo,
     Vibeshine or Vibepollo:
 
+      prepare (app "prep-cmd do", which the host waits for before it starts capturing) if
+             Windows mirrors the screens, switches to Extend now, so the host captures the
+             VR monitor from the first frame instead of whichever screen it saw first.
+
       start  (app "detached" command) starts the bridge if it is not running, waits until the
              phone sends poses (so SteamVR sees the phone's display size), then starts SteamVR.
       stop   (app "undo" command) stops the bridge and, unless -KeepSteamVR, closes SteamVR.
@@ -19,7 +23,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0, Mandatory = $true)]
-    [ValidateSet('start', 'stop', 'status')]
+    [ValidateSet('prepare', 'start', 'stop', 'status')]
     [string]$Action,
 
     # Seconds to wait for the phone before starting SteamVR anyway.
@@ -112,6 +116,17 @@ function Start-Session {
     }
 }
 
+function Invoke-Prepare {
+    if (-not (Test-Path $Bridge)) {
+        Write-Log "prepare: $Bridge not found. Run setup.ps1 again."
+        return
+    }
+    # Never fail here: a failed prep command would stop the stream from starting.
+    $ErrorActionPreference = 'Continue'
+    $out = & $Bridge --prepare-display --config $Config 2>&1
+    foreach ($line in @($out)) { Write-Log "prepare: $line" }
+}
+
 function Stop-Session {
     Write-Log 'stop'
     if (Test-Path $Bridge) {
@@ -136,6 +151,7 @@ function Stop-Session {
 }
 
 switch ($Action) {
+    'prepare' { Invoke-Prepare; exit 0 }
     'start' { Start-Session }
     'stop' { Stop-Session }
     'status' {

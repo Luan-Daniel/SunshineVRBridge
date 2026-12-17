@@ -37,6 +37,7 @@ try {
         Assert ([IO.File]::ReadAllText($f) -notmatch '"Count"') "$(Split-Path -Leaf $f): plain JSON arrays"
         Assert (@($vr[0].detached).Count -eq 1 -and $vr[0].detached[0] -match 'vr-session\.ps1" start$') "$(Split-Path -Leaf $f): detached start command"
         Assert (@($vr[0].'prep-cmd')[0].undo -match 'vr-session\.ps1" stop$') "$(Split-Path -Leaf $f): undo stop command"
+        Assert (@($vr[0].'prep-cmd')[0].do -match 'vr-session\.ps1" prepare$') "$(Split-Path -Leaf $f): do prepare command"
         $bytes = [IO.File]::ReadAllBytes($f)
         Assert (-not ($bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB)) "$(Split-Path -Leaf $f): no BOM"
         Assert (Test-HostApp $f) "$(Split-Path -Leaf $f): Test-HostApp"

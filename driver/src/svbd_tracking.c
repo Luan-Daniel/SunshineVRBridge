@@ -1,7 +1,7 @@
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "svb/pose_tracker.h"
 #include "svb/shared_pose.h"
 #include "svbd.h"
 
@@ -11,15 +11,19 @@ enum {
     HEARTBEAT_TIMEOUT_US = 500000, /* bridge considered gone after this */
 };
 
-/* Largest rotation difference still accepted as "the same pose" (radians).
- * The compositor hands back what we reported, so the real difference is
- * float noise; a miss means the frame was rendered from a pose that is no
- * longer in the history (or SteamVR predicted it). */
-#define MATCH_MAX_RAD 0.002f
+/* Largest rotation the extrapolation may leave unexplained (radians). The
+ * compositor hands back what it computed from our pose, so the real
+ * difference is float noise plus any angular acceleration it assumes. */
+#define MATCH_MAX_RAD 0.003f
+/* Longest prediction accepted: SteamVR predicts to the photons of the next
+ * frame, a few tens of milliseconds. */
+#define MATCH_MAX_PREDICTION_S 0.2f
 
 typedef struct reported {
     uint64_t pose_id;
     svb_quat q;
+    svb_vec3 omega_world; /* zero when reported without velocity */
+    svb_vec3 omega_head;
 } reported;
 
 struct svbd_tracking {
@@ -38,7 +42,6 @@ svbd_tracking *svbd_tracking_create(const svbd_settings *s)
     svbd_tracking *t = calloc(1, sizeof *t);
     if (t) {
         t->s = *s;
-        t->shm.fd = -1;
     }
     return t;
 }
@@ -76,9 +79,9 @@ static void ensure_open(svbd_tracking *t, int64_t now_us)
     }
 }
 
-static void remember(svbd_tracking *t, uint64_t pose_id, svb_quat q)
+static void remember(svbd_tracking *t, const reported *r)
 {
-    t->history[t->history_next] = (reported){pose_id, q};
+    t->history[t->history_next] = *r;
     t->history_next = (t->history_next + 1u) % HISTORY;
     if (t->history_count < HISTORY) {
         t->history_count++;
@@ -103,33 +106,89 @@ void svbd_tracking_poll(svbd_tracking *t, int64_t now_us, svbd_hmd_pose *out)
     }
     out->valid = true;
     out->pose_id = p.pose_id;
+    out->sample_time_us = p.sample_time_us;
     out->age_us = now_us - p.sample_time_us;
     out->fresh = p.pose_id != t->last_pose_id;
+    out->synced = (p.flags & SVB_POSE_SYNCED) != 0;
     out->q = p.q;
-    if (t->s.prediction_ms > 0) {
-        const int64_t horizon = (int64_t)t->s.prediction_ms * 1000;
-        out->q = svb_predict_rotation(p.q, p.omega, p.sample_time_us, now_us + horizon, horizon);
-    }
+    out->omega_head = p.omega;
+    out->omega_world = svb_quat_rotate(p.q, p.omega);
     if (out->fresh) {
         t->last_pose_id = p.pose_id;
-        remember(t, p.pose_id, out->q);
     }
 }
 
-uint64_t svbd_tracking_pose_id_for(svbd_tracking *t, svb_quat rendered)
+void svbd_tracking_reported(svbd_tracking *t, const svbd_hmd_pose *p, bool with_velocity)
 {
-    uint64_t best_id = 0;
-    float best = MATCH_MAX_RAD;
-    /* Newest first: equal rotations (head still) resolve to the latest ID. */
-    for (unsigned i = 0; i < t->history_count; i++) {
-        const unsigned k = (t->history_next + HISTORY - 1u - i) % HISTORY;
-        const float a = svb_quat_angle_between(t->history[k].q, rendered);
-        if (a < best) {
-            best = a;
-            best_id = t->history[k].pose_id;
+    if (!p->valid) {
+        return;
+    }
+    /* Only new samples: keep-alive repeats of the same pose add nothing. */
+    if (t->history_count > 0) {
+        const reported *last = &t->history[(t->history_next + HISTORY - 1u) % HISTORY];
+        if (last->pose_id == p->pose_id) {
+            return;
         }
     }
-    return best_id;
+    const svb_vec3 zero = {0.0f, 0.0f, 0.0f};
+    const reported r = {p->pose_id, p->q, with_velocity ? p->omega_world : zero,
+                        with_velocity ? p->omega_head : zero};
+    remember(t, &r);
+}
+
+/* How much of the rotation v (rotation vector) the velocity w explains
+ * over a time dt >= 0. Returns the residual angle and sets *dt. */
+static float explain(svb_vec3 v, svb_vec3 w, float *dt)
+{
+    const float w2 = w.x * w.x + w.y * w.y + w.z * w.z;
+    float t = 0.0f;
+    if (w2 > 1e-8f) {
+        t = (v.x * w.x + v.y * w.y + v.z * w.z) / w2;
+        if (t < 0.0f) {
+            t = 0.0f;
+        } else if (t > MATCH_MAX_PREDICTION_S) {
+            t = MATCH_MAX_PREDICTION_S;
+        }
+    }
+    const svb_vec3 r = {v.x - w.x * t, v.y - w.y * t, v.z - w.z * t};
+    *dt = t;
+    return sqrtf(r.x * r.x + r.y * r.y + r.z * r.z);
+}
+
+bool svbd_tracking_match(const svbd_tracking *t, svb_quat rendered, svbd_pose_match *out)
+{
+    memset(out, 0, sizeof *out);
+    out->delta = SVB_QUAT_IDENTITY;
+    float best = MATCH_MAX_RAD;
+    bool found = false;
+    /* Newest first: with the head still, the latest ID wins ties. */
+    for (unsigned i = 0; i < t->history_count; i++) {
+        const reported *h = &t->history[(t->history_next + HISTORY - 1u - i) % HISTORY];
+        /* SteamVR extrapolates q(t) = exp(w_world t) * q, i.e. q * exp(w_head t).
+         * Both readings are tried: which one vrserver uses is checked on the
+         * first real run (docs/driver.md) and logged by the driver. */
+        const svb_quat local = svb_quat_mul(svb_quat_conj(h->q), rendered);
+        const svb_quat world = svb_quat_mul(rendered, svb_quat_conj(h->q));
+        float dt_world = 0.0f;
+        float dt_local = 0.0f;
+        const float r_world = explain(svb_quat_to_rotvec(world), h->omega_world, &dt_world);
+        const float r_local = explain(svb_quat_to_rotvec(local), h->omega_head, &dt_local);
+        const bool use_local = r_local < r_world;
+        const float r = use_local ? r_local : r_world;
+        if (r < best) {
+            best = r;
+            found = true;
+            out->pose_id = h->pose_id;
+            out->delta = svb_quat_normalize(local);
+            out->prediction_s = use_local ? dt_local : dt_world;
+            out->residual_rad = r;
+            out->local_velocity = use_local;
+            if (r < 1e-4f) {
+                break; /* exact: no older pose can do better */
+            }
+        }
+    }
+    return found;
 }
 
 const void *svbd_tracking_shared_block(svbd_tracking *t)

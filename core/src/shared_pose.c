@@ -208,3 +208,47 @@ bool svb_shared_read_display_options(const svb_shared_block *b, char *target, si
     }
     return true;
 }
+
+void svb_shared_write_render(svb_shared_block *b, const svb_render_state *r)
+{
+    svb_shared_render *e = &b->render;
+    const uint32_t seq = e->seq;
+    svb_store_release_u32(&e->seq, seq + 1);
+    svb_fence_release();
+    volatile svb_shared_render *ve = e;
+    ve->flags = (r->fov_set ? SVB_RENDER_SET : 0u) | (r->mark_strip ? SVB_RENDER_MARK_STRIP : 0u);
+    ve->fov_tan[0] = r->fov.tan_outer;
+    ve->fov_tan[1] = r->fov.tan_inner;
+    ve->fov_tan[2] = r->fov.tan_up;
+    ve->fov_tan[3] = r->fov.tan_down;
+    svb_store_release_u32(&e->seq, seq + 2);
+}
+
+bool svb_shared_read_render(const svb_shared_block *b, svb_render_state *out)
+{
+    const svb_shared_render *e = &b->render;
+    for (int attempt = 0; attempt < READ_RETRIES; attempt++) {
+        const uint32_t s1 = svb_load_acquire_u32(&e->seq);
+        if (s1 == 0) {
+            return false;
+        }
+        if (s1 & 1u) {
+            continue;
+        }
+        const volatile svb_shared_render *ve = e;
+        const uint32_t flags = ve->flags;
+        svb_render_state r;
+        r.fov_set = (flags & SVB_RENDER_SET) != 0;
+        r.mark_strip = (flags & SVB_RENDER_MARK_STRIP) != 0;
+        r.fov = (svb_fov){ve->fov_tan[0], ve->fov_tan[1], ve->fov_tan[2], ve->fov_tan[3]};
+        svb_fence_acquire();
+        if (svb_load_acquire_u32(&e->seq) == s1) {
+            if (r.fov_set && !svb_fov_valid(&r.fov)) {
+                r.fov_set = false;
+            }
+            *out = r;
+            return true;
+        }
+    }
+    return false;
+}

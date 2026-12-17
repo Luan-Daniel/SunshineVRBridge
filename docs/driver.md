@@ -44,45 +44,61 @@ override in `steamvr.vrsettings`):
 |---|---|---|
 | `eye_width`, `eye_height` | 1200, 1080 | render size per eye; the stream is `2*eye_width x eye_height` |
 | `refresh_hz` | 60 | refresh rate of the virtual monitor |
-| `fov_h_deg`, `fov_v_deg` | 90, 90 | symmetric field of view per eye |
+| `fov_h_deg`, `fov_v_deg` | 90, 90 | symmetric field of view per eye, when the bridge gives none |
+| `fov_outer_deg`, `fov_inner_deg`, `fov_up_deg`, `fov_down_deg` | unset | half angles of the left eye (asymmetric, right eye mirrored); all four > 0 replace `fov_h_deg`/`fov_v_deg` |
 | `ipd_m` | 0.063 | |
 | `display_target` | auto | monitor to draw on: `auto`, `virtual`, `primary`, `secondary`, a number or a name ([setup.md](setup.md) section 3). The bridge's `[display] target` wins while it runs. |
 | `monitor_index` | -1 | older form: with `display_target` auto, n >= 0 picks the n-th monitor |
 | `extend_desktop` | true | switch Windows from Duplicate to Extend when the target is mirrored (bridge: `[display] extend`) |
 | `direct_mode` | true | draw the frames ourselves (Windows); false = SteamVR's own window (extended mode) |
-| `pose_mark` | true | stamp the pose ID in the top-left corner of the left eye |
+| `pose_mark` | true | stamp the pose ID in the top-left corner of the stream |
 | `mark_cell_px` | 16 | pose mark cell size (12 x 4 cells) |
-| `prediction_ms` | 0 | predict the reported rotation this far ahead (see below) |
+| `mark_strip` | false | keep the top rows for the mark, eyes below ([pose-mark.md](pose-mark.md)); the bridge's `[render] mark_strip` wins |
+| `steamvr_prediction` | true | report the angular velocity and the sample's age so SteamVR predicts (below); false = zero velocity |
+| `vsync_to_photons_ms` | 11 | `Prop_SecondsFromVsyncToPhotons`: how far past vsync SteamVR predicts |
 | `stale_ms` | 100 | poses older than this report "out of range" |
 
 When the bridge already has DISPLAY_INFO from the phone (protocol v1), it overrides size,
-refresh, IPD and FOV. SteamVR reads them once, when the HMD starts: start the bridge and
+refresh and IPD; the bridge's `[render]` section ([setup.md](setup.md) 8.2) gives the FOV. SteamVR reads them once, when the HMD starts: start the bridge and
 connect the phone before SteamVR.
 
-## How a frame gets its pose ID
+## Prediction and the pose of each frame
+
+There is no pose prediction of our own: SteamVR predicts, and the phone corrects what is left.
 
 1. A pose thread polls the shared memory every millisecond and sends each new sample to
-   SteamVR, with **zero velocity** and the newest rotation. The driver remembers the last
-   256 reported (pose ID, rotation) pairs.
-2. Because the velocity is zero, SteamVR renders the frame with exactly a rotation we
-   reported, and passes it back with the layer (`SubmitLayer`, `mHmdPose`).
-3. `Present` looks that rotation up in the history (closest match under 0.002 rad,
-   newest first) and the presenter stamps that pose ID into the frame.
-4. The phone decodes the ID and reprojects from the matching pose to its current one.
+   SteamVR with its angular velocity (world frame) and `poseTimeOffset` = the sample's age
+   (negative, from the phone's sensor timestamp through the clock sync; at most 100 ms).
+   SteamVR extrapolates it to the frame's photon time (vsync + `vsync_to_photons_ms`).
+2. The driver remembers the last 256 reported poses with their velocities.
+3. Each layer comes back with the rotation SteamVR rendered it with (`mHmdPose`). `Present`
+   finds the reported pose whose extrapolation gives that rotation (residual under 0.003 rad,
+   newest first) and the delta between the two (`svbd_tracking_match`). Both readings of the
+   velocity (world or head frame) are tried; the 10 s stats line in `vrserver.txt` says which
+   one vrserver uses.
+4. The pose ID goes into the frame's pose mark, and the pose ID with the delta goes to the
+   bridge (shared memory `sunshineVRbridge-frame-v1`), which sends it to the phone as
+   FRAME_POSE ([protocol.md](protocol.md)). The phone reprojects from the exact rendered
+   rotation to its current one (asynchronous timewarp).
 
-`prediction_ms > 0` makes the driver report a predicted rotation instead; the lookup still
-works because the predicted rotation is what gets stored. Leave it at 0 when the phone
-reprojects: it corrects the whole latency on its side.
+With `steamvr_prediction = false` the velocity is zero, SteamVR renders the reported rotation
+as it is, and the delta is the identity (the 0.1 behaviour).
+
+The driver also publishes what it renders (eye size, `image_top`, mark cell size, FOV); the
+bridge forwards it as RENDER_INFO.
 
 ## Direct mode (Windows)
 
 `svbd_presenter_d3d11.c`, in C over the D3D11 COM interfaces:
 
-- Allocates the compositor's swap texture sets as shared D3D11 textures (3 per set).
-- In `Present` it takes the compositor's sync texture (keyed mutex), draws the first layer's
-  two eyes side by side with a small shader (handles texture bounds, MSAA, sRGB and
-  supersampled render targets), then copies the pose mark into the left eye's top-left
-  corner.
+- Allocates the compositor's swap texture sets as shared D3D11 textures (3 per set). When both
+  eyes use one set, its index advances once per frame (before, it advanced once per eye, so
+  the eyes could get different textures).
+- The compositor calls `SubmitLayer` once per layer: the scene, then each overlay (dashboard,
+  SteamVR hub, keyboard). In `Present` it takes the compositor's sync texture (keyed mutex),
+  clears the window, draws every layer's two eyes side by side (the first opaque, the others
+  alpha blended; handles texture bounds, MSAA, sRGB and supersampled render targets), then
+  copies the pose mark into the top-left corner.
 - `PostPresent` flips the swap chain of a borderless, never-activated, topmost window on the
   virtual monitor (waits for its vsync) and reports the vsync to SteamVR.
 - The device is created on the first GPU and its LUID is given to SteamVR, so the
@@ -96,6 +112,19 @@ to Extend with `SetDisplayConfig(SDC_TOPOLOGY_EXTEND)` before the window opens.
 If anything fails (no monitor found is not a failure: it opens a normal window and logs it),
 the driver falls back to extended mode.
 
+## Reading the log
+
+`vrserver.txt` lines that start with `[sunshinevr]`:
+
+- `swap set N for pid P: WxH format F (sRGB) xS`: each texture set the compositor asks for.
+- `frame F layer i/n: L set a tex k uv ... | R set b tex k uv ... | eyes X deg apart, Y deg
+  from layer 0`: the layout of the first 3 frames after the number of layers changes. Two
+  different textures per eye, uv ranges that do not cover 0..1, or eyes more than a fraction of
+  a degree apart point at a per-eye difference in what the compositor sends.
+- `stats: pose matched M of N frames (velocity read as head frame: L), mean SteamVR prediction
+  P ms; frames ..., layers max ..., max eye pose diff ..., max layer pose diff ...` every 10 s
+  (also the `DebugRequest` answer in the SteamVR web console).
+
 ## To check on the first real run
 
 - SteamVR accepts direct mode from a driver whose display is a normal desktop monitor
@@ -103,8 +132,11 @@ the driver falls back to extended mode.
 - The compositor's texture formats and the sRGB handling (colours not too dark or washed
   out).
 - The window on the virtual monitor is what Sunshine/Vibeshine captures, at full rate.
-- Pose ID match rate: `DebugRequest` (via the SteamVR web console) returns
-  `frames N, matched M`; M should be close to N.
+- Pose match rate with SteamVR's prediction on: the stats line; M should be close to N. If it
+  is low, SteamVR may integrate the velocity differently (angular acceleration?): set
+  `steamvr_prediction` to false and report it.
+- Hub/dashboard: the left and right eye show the same background now that every layer is drawn
+  (2026-12-16: the curtain behind the dashboard differed per eye).
 - The GPU choice on laptops with two GPUs, and with an IddCx virtual display.
 - SudoVDA and Virtual Display Driver report an indirect output technology (so `virtual`
   finds them); switching Duplicate to Extend from inside vrserver works and keeps the
