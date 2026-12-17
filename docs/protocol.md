@@ -92,6 +92,8 @@ Nested bundles and handshakes inside bundles are rejected.
 | 0x564D0002 | TIME_SYNC | client → bridge | v0 |
 | 0x564D0003 | DISPLAY_INFO | client → bridge | v1 |
 | 0x564D0004 | POSITION_FEEDBACK | bridge → client | v2 (reserved) |
+| 0x564D0005 | RENDER_INFO | bridge → client | v2 |
+| 0x564D0006 | FRAME_POSE | bridge → client | v2 |
 
 Extensions only travel inside normal bundles (type 100): compact bundles (type 101) carry
 1-byte types.
@@ -121,6 +123,51 @@ SteamVR starts the HMD (SteamVR cannot change the render size of a running HMD) 
 overrides the size, refresh, IPD and FOV in the driver settings. The driver's FOV is
 symmetric for now: it takes the wider of the two horizontal (and vertical) sides.
 
+### RENDER_INFO (v2)
+
+What the SteamVR driver actually renders, so the phone maps the image with the right field of
+view. Sent to the active extended client (firmware `moonlightVRmod/`) as soon as it becomes
+the pose source, again every 500 ms and at once when it changes; only while the driver runs
+(the driver publishes it through the `sunshineVRbridge-frame-v1` shared memory). 28-byte body:
+
+| Field | Type | Meaning |
+|---|---|---|
+| eye_width | u16 | width of one eye's image, stream pixels |
+| eye_height | u16 | height of one eye's image |
+| image_top | u16 | rows above the eye images (pose mark strip), 0 = none |
+| mark_cell_px | u16 | pose mark cell size in stream pixels, 0 = no mark |
+| flags | u32 | bit 0: FRAME_POSE packets follow for every frame |
+| tan_outer | f32 | left eye: tangent of the half angle to the outer edge |
+| tan_inner | f32 | left eye: towards the nose |
+| tan_up | f32 | up |
+| tan_down | f32 | down |
+
+The left eye's image is `x 0 .. eye_width`, the right eye's `eye_width .. 2*eye_width`, both
+`y image_top .. image_top + eye_height`. The right eye mirrors outer and inner. The pose mark
+is always at stream (0, 0). The FOV comes from the bridge's `[render]` section (symmetric,
+asymmetric or custom, with overscan) and the phone's DISPLAY_INFO, read when SteamVR starts the
+headset; it can differ from the lens FOV the phone sent.
+
+### FRAME_POSE (v2)
+
+The rotation a frame was rendered with. SteamVR predicts the head pose to the frame's display
+time from the rotation and angular velocity the driver reports, so the rendered rotation is
+not the rotation of the sample whose ID is in the pose mark. One per frame the driver shows,
+sent within a couple of milliseconds of the present, which is well before the frame's video
+reaches the phone. 36-byte body:
+
+| Field | Type | Meaning |
+|---|---|---|
+| pose_id | u64 | the pose ID in the frame's mark (the mark carries its low 32 bits) |
+| frame_index | u64 | driver frame counter |
+| delta_x, delta_y, delta_z, delta_w | f32 | rotation from the pose to the frame |
+| prediction_s | f32 | how far SteamVR predicted past the sample, seconds (information) |
+
+`rendered = head(pose_id) * delta`, where `head(pose_id)` is the head rotation the bridge made
+from that sample (after mount and recenter) and `delta` is in the head frame, OpenVR axes
+(x right, y up, z back). Without a FRAME_POSE for an ID (older bridge, or the driver with
+`steamvr_prediction` off) take `delta` = identity.
+
 ## Test vectors
 
 `protocol/test-vectors.txt` has one datagram per line (`name hex`). Expected values:
@@ -140,3 +187,5 @@ symmetric for now: it takes the wider of the two horizontal (and vertical) sides
 | `rotation_and_accel` | type 23, number 9, sensor 0, quaternion (0, 0, 0.7071, 0.7071) as x, y, z, w, acceleration (1.0, 0, −2.0) |
 | `user_action_reset_yaw` | type 21, number 10, action 3 |
 | `display_info` | number 44: DISPLAY_INFO 2400 × 1080, 60 Hz, IPD 0.0625, tangents 1.25, 1.0, 1.5, 1.5 |
+| `render_info` | number 45: RENDER_INFO 1200 × 1080 per eye, image_top 0, cell 16, flags 1, tangents 1.25, 1.0, 1.5, 1.5 |
+| `frame_pose` | number 46: FRAME_POSE pose 0x0102030405, frame 77, delta (x 0, y 0.6, z 0, w 0.8), prediction 0.025 s |

@@ -20,6 +20,7 @@
 #endif
 
 #include "svb/clock.h"
+#include "svb/shared_frame.h"
 #include "svb/shared_pose.h"
 #include "svbd.h"
 
@@ -79,6 +80,10 @@ void read_settings(svbd_settings &s)
     s.refresh_hz = get_f("refresh_hz", s.refresh_hz);
     s.fov_h_deg = get_f("fov_h_deg", s.fov_h_deg);
     s.fov_v_deg = get_f("fov_v_deg", s.fov_v_deg);
+    s.fov_outer_deg = get_f("fov_outer_deg", s.fov_outer_deg);
+    s.fov_inner_deg = get_f("fov_inner_deg", s.fov_inner_deg);
+    s.fov_up_deg = get_f("fov_up_deg", s.fov_up_deg);
+    s.fov_down_deg = get_f("fov_down_deg", s.fov_down_deg);
     s.ipd_m = get_f("ipd_m", s.ipd_m);
     char target[sizeof s.display_target] = {};
     vs->GetString(kSection, "display_target", target, sizeof target, &err);
@@ -93,12 +98,23 @@ void read_settings(svbd_settings &s)
     if (cell >= 4 && cell <= 64) {
         s.mark_cell_px = static_cast<uint32_t>(cell);
     }
-    s.prediction_ms = get_i("prediction_ms", s.prediction_ms);
+    s.mark_strip = get_b("mark_strip", s.mark_strip);
+    s.steamvr_prediction = get_b("steamvr_prediction", s.steamvr_prediction);
+    const float photons = get_f("vsync_to_photons_ms", s.vsync_to_photons_ms);
+    if (photons >= 0.0f && photons <= 200.0f) {
+        s.vsync_to_photons_ms = photons;
+    }
     s.stale_ms = get_i("stale_ms", s.stale_ms);
+    if (get_i("prediction_ms", 0) != 0) {
+        svbd_log("prediction_ms is no longer used: SteamVR predicts from the reported velocity "
+                 "(steamvr_prediction)");
+    }
+    svbd_settings_resolve(&s);
 }
 
-vr::DriverPose_t make_pose(const svbd_hmd_pose &p, int32_t stale_ms)
+vr::DriverPose_t make_pose(const svbd_hmd_pose &p, const svbd_settings &s)
 {
+    const int32_t stale_ms = s.stale_ms;
     vr::DriverPose_t pose = {};
     pose.qWorldFromDriverRotation.w = 1.0;
     pose.qDriverFromHeadRotation.w = 1.0;
@@ -106,9 +122,24 @@ vr::DriverPose_t make_pose(const svbd_hmd_pose &p, int32_t stale_ms)
     pose.qRotation.x = p.q.x;
     pose.qRotation.y = p.q.y;
     pose.qRotation.z = p.q.z;
-    // Zero velocity on purpose: SteamVR must render from exactly the pose we
-    // report, so the pose ID found for a frame is the one it was rendered
-    // with. Prediction, if wanted, is done in the C core (prediction_ms).
+    // SteamVR predicts to the frame's photon time from the angular velocity
+    // (world frame) and the sample's age. The rotation it renders with is
+    // matched back to this pose (svbd_tracking_match) and sent to the phone,
+    // so its reprojection starts from the exact rendered rotation. With
+    // steamvr_prediction off, the velocity is zero and SteamVR renders the
+    // reported rotation as it is.
+    if (s.steamvr_prediction && p.valid) {
+        pose.vecAngularVelocity[0] = p.omega_world.x;
+        pose.vecAngularVelocity[1] = p.omega_world.y;
+        pose.vecAngularVelocity[2] = p.omega_world.z;
+        double offset = -static_cast<double>(p.age_us) * 1e-6; // sample time, relative to now
+        if (offset > 0.0) {
+            offset = 0.0;
+        } else if (offset < -0.1) {
+            offset = -0.1; // a stale sample is not worth extrapolating further
+        }
+        pose.poseTimeOffset = offset;
+    }
     pose.poseIsValid = p.valid;
     pose.deviceIsConnected = true; // keep the HMD present while the phone reconnects
     pose.willDriftInYaw = true;
@@ -160,6 +191,18 @@ class Hmd final : public vr::ITrackedDeviceServerDriver,
             svbd_log("display target from the bridge: %s (extend %s)", settings_.display_target,
                      settings_.extend_desktop ? "on" : "off");
         }
+        const bool fov_from_bridge =
+            svbd_settings_apply_render(&settings_, svbd_tracking_shared_block(tracking_));
+        svbd_log("fov (%s): left eye tan outer %.3f inner %.3f up %.3f down %.3f; pose mark %s%s; "
+                 "SteamVR prediction %s, vsync to photons %.1f ms",
+                 fov_from_bridge ? "bridge [render]" : "driver settings",
+                 static_cast<double>(settings_.fov.tan_outer),
+                 static_cast<double>(settings_.fov.tan_inner),
+                 static_cast<double>(settings_.fov.tan_up),
+                 static_cast<double>(settings_.fov.tan_down), settings_.pose_mark ? "on" : "off",
+                 svbd_image_top(&settings_) ? " in its own strip" : "",
+                 settings_.steamvr_prediction ? "on" : "off",
+                 static_cast<double>(settings_.vsync_to_photons_ms));
 
         if (settings_.direct_mode) {
             svb_status st = SVB_OK;
@@ -178,7 +221,8 @@ class Hmd final : public vr::ITrackedDeviceServerDriver,
         props->SetFloatProperty(c, vr::Prop_DisplayFrequency_Float, settings_.refresh_hz);
         props->SetFloatProperty(c, vr::Prop_UserIpdMeters_Float, settings_.ipd_m);
         props->SetFloatProperty(c, vr::Prop_UserHeadToEyeDepthMeters_Float, 0.0f);
-        props->SetFloatProperty(c, vr::Prop_SecondsFromVsyncToPhotons_Float, 0.011f);
+        props->SetFloatProperty(c, vr::Prop_SecondsFromVsyncToPhotons_Float,
+                                settings_.vsync_to_photons_ms * 0.001f);
         props->SetBoolProperty(c, vr::Prop_IsOnDesktop_Bool, presenter_ == nullptr);
         props->SetBoolProperty(c, vr::Prop_DisplayDebugMode_Bool, presenter_ == nullptr);
         props->SetBoolProperty(c, vr::Prop_HasDisplayComponent_Bool, true);
@@ -189,6 +233,8 @@ class Hmd final : public vr::ITrackedDeviceServerDriver,
             props->SetUint64Property(c, vr::Prop_GraphicsAdapterLuid_Uint64,
                                      svbd_presenter_adapter_luid(presenter_));
         }
+
+        OpenFrameChannel();
 
         running_ = true;
         pose_thread_ = std::thread([this] { PoseLoop(); });
@@ -219,16 +265,16 @@ class Hmd final : public vr::ITrackedDeviceServerDriver,
     void DebugRequest(const char *, char *response, uint32_t size) override
     {
         if (size > 0) {
-            std::snprintf(response, size, "frames %llu, matched %llu",
-                          static_cast<unsigned long long>(frames_.load()),
-                          static_cast<unsigned long long>(matched_.load()));
+            char stats[768];
+            Stats(stats, sizeof stats);
+            std::snprintf(response, size, "%s", stats);
         }
     }
 
     vr::DriverPose_t GetPose() override
     {
         std::lock_guard<std::mutex> g(mutex_);
-        return make_pose(last_, settings_.stale_ms);
+        return make_pose(last_, settings_);
     }
 
     // ---- IVRDisplayComponent -------------------------------------------
@@ -253,8 +299,9 @@ class Hmd final : public vr::ITrackedDeviceServerDriver,
 
     void GetRecommendedRenderTargetSize(uint32_t *w, uint32_t *h) override
     {
-        *w = settings_.eye_width;
-        *h = settings_.eye_height;
+        const svbd_viewport v = svbd_eye_viewport(&settings_, 0);
+        *w = v.width;
+        *h = v.height;
     }
 
     void GetEyeOutputViewport(vr::EVREye eye, uint32_t *x, uint32_t *y, uint32_t *w,
@@ -328,23 +375,34 @@ class Hmd final : public vr::ITrackedDeviceServerDriver,
             b[i] = {eyes[i].bounds.uMin, eyes[i].bounds.vMin, eyes[i].bounds.uMax,
                     eyes[i].bounds.vMax};
         }
-        const svb_quat q = svbd_quat_from_matrix34(&eyes[0].mHmdPose.m[0][0]);
+        const svb_quat q[2] = {svbd_quat_from_matrix34(&eyes[0].mHmdPose.m[0][0]),
+                               svbd_quat_from_matrix34(&eyes[1].mHmdPose.m[0][0])};
         svbd_presenter_submit_layer(presenter_, tex, b, q);
     }
 
     void Present(vr::SharedTextureHandle_t sync) override
     {
-        uint64_t pose_id;
+        svbd_pose_match m;
+        bool found;
         {
             std::lock_guard<std::mutex> g(mutex_);
-            pose_id =
-                svbd_tracking_pose_id_for(tracking_, svbd_presenter_frame_rotation(presenter_));
+            found = svbd_tracking_match(tracking_, svbd_presenter_frame_rotation(presenter_), &m);
         }
-        frames_++;
-        if (pose_id != 0) {
+        const uint64_t frame = ++frames_;
+        if (found) {
             matched_++;
+            if (m.local_velocity) {
+                matched_local_++;
+            }
+            prediction_us_sum_ += static_cast<uint64_t>(m.prediction_s * 1e6f);
         }
-        svbd_presenter_present(presenter_, sync, pose_id);
+        if (frame_shm_.block) {
+            const svb_frame_state f = {frame, m.pose_id, svb_clock_now_us(),
+                                       found, m.delta,   m.prediction_s};
+            svb_frame_write(frame_shm_.block, &f);
+        }
+        svbd_presenter_present(presenter_, sync, m.pose_id);
+        MaybeLogStats();
     }
 
     void PostPresent(const Throttling_t *) override
@@ -377,8 +435,14 @@ class Hmd final : public vr::ITrackedDeviceServerDriver,
             // New samples go out at once; without them, a slow keep-alive
             // lets SteamVR see the tracking state change.
             if (p.fresh || now - last_sent > 100000) {
-                vr::VRServerDriverHost()->TrackedDevicePoseUpdated(
-                    object_id_, make_pose(p, settings_.stale_ms), sizeof(vr::DriverPose_t));
+                const vr::DriverPose_t pose = make_pose(p, settings_);
+                {
+                    // Before SteamVR can render with it: the frame lookup needs it.
+                    std::lock_guard<std::mutex> g(mutex_);
+                    svbd_tracking_reported(tracking_, &p, settings_.steamvr_prediction);
+                }
+                vr::VRServerDriverHost()->TrackedDevicePoseUpdated(object_id_, pose,
+                                                                   sizeof(vr::DriverPose_t));
                 last_sent = now;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -388,11 +452,76 @@ class Hmd final : public vr::ITrackedDeviceServerDriver,
 #endif
     }
 
+    // Driver -> bridge: what we render, and the pose of every frame (for the
+    // phone's reprojection). Without it everything still works, the phone
+    // just falls back to the pose of the mark's ID.
+    void OpenFrameChannel()
+    {
+        if (svb_frame_shm_create(&frame_shm_, SVB_FRAME_SHM_NAME) != SVB_OK) {
+            svbd_log("cannot create the frame channel %s: the phone will not get exact frame "
+                     "poses",
+                     SVB_FRAME_SHM_NAME);
+            frame_shm_ = {};
+            return;
+        }
+        // Stream pixels: the window can be another size than the stream (the
+        // host then scales); the phone reads the mark in stream pixels.
+        const svbd_viewport v = svbd_eye_viewport(&settings_, 0);
+        const uint32_t stream_w = 2u * settings_.eye_width;
+        uint32_t win_w = 0, win_h = 0;
+        if (presenter_) {
+            svbd_presenter_window_size(presenter_, &win_w, &win_h);
+        }
+        uint32_t cell = settings_.pose_mark && presenter_ ? settings_.mark_cell_px : 0u;
+        if (cell && win_w && win_w != stream_w) {
+            cell = (cell * stream_w + win_w / 2u) / win_w;
+        }
+        const svb_render_info r = {v.width, v.height, v.y, cell, settings_.fov};
+        svb_frame_write_render(frame_shm_.block, &r);
+    }
+
+    void Stats(char *buf, size_t cap)
+    {
+        const uint64_t frames = frames_.load();
+        const uint64_t matched = matched_.load();
+        char pres[512] = "";
+        if (presenter_) {
+            svbd_presenter_stats(presenter_, pres, sizeof pres);
+        }
+        std::snprintf(buf, cap,
+                      "pose matched %llu of %llu frames (velocity read as head frame: %llu), "
+                      "mean SteamVR prediction %.1f ms; %s",
+                      static_cast<unsigned long long>(matched),
+                      static_cast<unsigned long long>(frames),
+                      static_cast<unsigned long long>(matched_local_.load()),
+                      matched ? static_cast<double>(prediction_us_sum_.load()) / 1000.0 /
+                                    static_cast<double>(matched)
+                              : 0.0,
+                      pres);
+    }
+
+    void MaybeLogStats()
+    {
+        const int64_t now = svb_clock_now_us();
+        if (now < next_stats_us_) {
+            return;
+        }
+        if (next_stats_us_ != 0) {
+            char stats[768];
+            Stats(stats, sizeof stats);
+            svbd_log("stats: %s", stats);
+        }
+        next_stats_us_ = now + 10000000;
+    }
+
     void Stop()
     {
         running_ = false;
         if (pose_thread_.joinable()) {
             pose_thread_.join();
+        }
+        if (frame_shm_.block) {
+            svb_frame_shm_close(&frame_shm_);
         }
         svbd_presenter_destroy(presenter_);
         presenter_ = nullptr;
@@ -410,6 +539,10 @@ class Hmd final : public vr::ITrackedDeviceServerDriver,
     std::thread pose_thread_;
     std::atomic<uint64_t> frames_{0};
     std::atomic<uint64_t> matched_{0};
+    std::atomic<uint64_t> matched_local_{0};
+    std::atomic<uint64_t> prediction_us_sum_{0};
+    int64_t next_stats_us_ = 0; // Present thread only
+    svb_frame_shm frame_shm_ = {};
 };
 
 class Provider final : public vr::IServerTrackedDeviceProvider

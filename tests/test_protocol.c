@@ -172,6 +172,54 @@ static void test_pong_time_sync(void **state)
     assert_memory_equal(buf, want, n);
 }
 
+/* Bridge -> client extensions of v2 (RENDER_INFO, FRAME_POSE). */
+static void test_render_info_and_frame_pose(void **state)
+{
+    (void)state;
+    svb_datagram d;
+    decode_vector("render_info", &d);
+    assert_int_equal(d.packet_number, 45);
+    assert_int_equal(d.count, 1);
+    assert_int_equal(d.packets[0].type, SVB_PKT_EXT_RENDER_INFO);
+    const svb_render_info_pkt *ri = &d.packets[0].u.render_info;
+    assert_int_equal(ri->eye_width, 1200);
+    assert_int_equal(ri->eye_height, 1080);
+    assert_int_equal(ri->image_top, 0);
+    assert_int_equal(ri->mark_cell_px, 16);
+    assert_int_equal(ri->flags, SVB_RENDER_INFO_FRAME_POSES);
+    assert_true(ri->tan_outer == 1.25f && ri->tan_inner == 1.0f);
+    assert_true(ri->tan_up == 1.5f && ri->tan_down == 1.5f);
+
+    uint8_t want[SVB_MAX_DATAGRAM], buf[SVB_MAX_DATAGRAM];
+    size_t want_n = svb_test_vector("render_info", want, sizeof want);
+    svb_bundle_writer w;
+    svb_bundle_begin(&w, buf, sizeof buf, 45);
+    svb_bundle_add_render_info(&w, ri);
+    size_t n = 0;
+    assert_int_equal(svb_bundle_end(&w, &n), SVB_OK);
+    assert_int_equal(n, want_n);
+    assert_memory_equal(buf, want, n);
+
+    decode_vector("frame_pose", &d);
+    assert_int_equal(d.packet_number, 46);
+    assert_int_equal(d.packets[0].type, SVB_PKT_EXT_FRAME_POSE);
+    const svb_frame_pose *fp = &d.packets[0].u.frame_pose;
+    assert_true(fp->pose_id == 0x0102030405ull);
+    assert_int_equal(fp->frame_index, 77);
+    assert_float_equal(fp->delta.w, 0.8f, 1e-6f);
+    assert_float_equal(fp->delta.y, 0.6f, 1e-6f);
+    assert_float_equal(fp->delta.x, 0.0f, 1e-6f);
+    assert_float_equal(fp->prediction_s, 0.025f, 1e-7f);
+
+    want_n = svb_test_vector("frame_pose", want, sizeof want);
+    const svb_frame_pose exact = {0x0102030405ull, 77, {0.8f, 0.0f, 0.6f, 0.0f}, 0.025f};
+    svb_bundle_begin(&w, buf, sizeof buf, 46);
+    svb_bundle_add_frame_pose(&w, &exact);
+    assert_int_equal(svb_bundle_end(&w, &n), SVB_OK);
+    assert_int_equal(n, want_n);
+    assert_memory_equal(buf, want, n);
+}
+
 static void test_display_info(void **state)
 {
     (void)state;
@@ -320,6 +368,7 @@ int main(void)
         cmocka_unit_test(test_rotation_variants),
         cmocka_unit_test(test_malformed),
         cmocka_unit_test(test_unknown_packet_kept),
+        cmocka_unit_test(test_render_info_and_frame_pose),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

@@ -98,6 +98,7 @@ static void on_handshake(svb_session *s, const svb_addr *from, const svb_handsha
     svb_addr_to_string(from, c->name, sizeof c->name);
     c->hs = *hs;
     c->extended = svb_handshake_is_extended_client(hs);
+    c->handshake_seq = ++s->handshakes;
     c->last_rx_us = now;
     c->last_pose_us = 0;
     c->next_keepalive_us = now; /* ping right away */

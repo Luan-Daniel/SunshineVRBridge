@@ -44,10 +44,12 @@ enum svb_packet_type {
     SVB_PKT_BUNDLE_COMPACT = 101,
 
     /* Extensions ("VM" namespace). Ignored by SlimeVR-Server. */
-    SVB_PKT_EXT_POSE_TIMESTAMP = 0x564D0001,   /* v0, client->bridge */
-    SVB_PKT_EXT_TIME_SYNC = 0x564D0002,        /* v0, client->bridge */
-    SVB_PKT_EXT_DISPLAY_INFO = 0x564D0003,     /* v1, client->bridge */
-    SVB_PKT_EXT_POSITION_FEEDBACK = 0x564D0004 /* v2, reserved */
+    SVB_PKT_EXT_POSE_TIMESTAMP = 0x564D0001,    /* v0, client->bridge */
+    SVB_PKT_EXT_TIME_SYNC = 0x564D0002,         /* v0, client->bridge */
+    SVB_PKT_EXT_DISPLAY_INFO = 0x564D0003,      /* v1, client->bridge */
+    SVB_PKT_EXT_POSITION_FEEDBACK = 0x564D0004, /* v2, reserved */
+    SVB_PKT_EXT_RENDER_INFO = 0x564D0005,       /* v2, bridge->client */
+    SVB_PKT_EXT_FRAME_POSE = 0x564D0006         /* v2, bridge->client */
 };
 
 enum svb_user_action {
@@ -124,6 +126,35 @@ typedef struct svb_display_info {
     float tan_down;
 } svb_display_info;
 
+enum svb_render_info_flags {
+    SVB_RENDER_INFO_FRAME_POSES = 1u << 0, /* FRAME_POSE packets follow for every frame */
+};
+
+/* What the SteamVR driver renders (bridge -> client): the eye images are
+ * side by side below image_top rows; the pose mark is in the top-left
+ * corner of the stream. Tangents are the left eye's, positive. */
+typedef struct svb_render_info_pkt {
+    uint16_t eye_width;
+    uint16_t eye_height;
+    uint16_t image_top;
+    uint16_t mark_cell_px; /* 0: no pose mark */
+    uint32_t flags;        /* SVB_RENDER_INFO_* */
+    float tan_outer;
+    float tan_inner;
+    float tan_up;
+    float tan_down;
+} svb_render_info_pkt;
+
+/* The rotation a frame was rendered with (bridge -> client):
+ * rendered = head(pose_id) * delta, delta in the head frame (OpenVR axes:
+ * x right, y up, z back). */
+typedef struct svb_frame_pose {
+    uint64_t pose_id; /* the ID in the frame's pose mark */
+    uint64_t frame_index;
+    svb_quat delta;
+    float prediction_s; /* how far SteamVR predicted past the sample */
+} svb_frame_pose;
+
 typedef struct svb_packet {
     int32_t type; /* enum svb_packet_type, or an unknown value */
     union {
@@ -136,6 +167,8 @@ typedef struct svb_packet {
         svb_pose_timestamp pose_timestamp;
         svb_time_sync time_sync;
         svb_display_info display_info;
+        svb_render_info_pkt render_info;
+        svb_frame_pose frame_pose;
     } u;
 } svb_packet;
 
@@ -186,6 +219,8 @@ void svb_bundle_add_pose_timestamp(svb_bundle_writer *w, const svb_pose_timestam
 void svb_bundle_add_pong(svb_bundle_writer *w, int32_t ping_id);
 void svb_bundle_add_time_sync(svb_bundle_writer *w, const svb_time_sync *ts);
 void svb_bundle_add_display_info(svb_bundle_writer *w, const svb_display_info *di);
+void svb_bundle_add_render_info(svb_bundle_writer *w, const svb_render_info_pkt *ri);
+void svb_bundle_add_frame_pose(svb_bundle_writer *w, const svb_frame_pose *fp);
 svb_status svb_bundle_end(svb_bundle_writer *w, size_t *written);
 
 /* Plausible values: sizes 64..8192 with an even width, 20..500 Hz, IPD

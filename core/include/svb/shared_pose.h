@@ -20,6 +20,7 @@
 #include <stdint.h>
 
 #include "svb/quat.h"
+#include "svb/render_fov.h"
 #include "svb/status.h"
 
 #ifdef __cplusplus
@@ -37,6 +38,11 @@ enum {
 enum svb_display_opt_flags {
     SVB_DISPLAY_OPT_SET = 1u << 0,    /* display_target and the flags below are valid */
     SVB_DISPLAY_OPT_EXTEND = 1u << 1, /* switch Windows from "Duplicate" to "Extend" if needed */
+};
+
+enum svb_render_flags {
+    SVB_RENDER_SET = 1u << 0,        /* fov_tan below is valid */
+    SVB_RENDER_MARK_STRIP = 1u << 1, /* keep the top rows for the pose mark (docs/pose-mark.md) */
 };
 
 enum svb_pose_flags {
@@ -64,6 +70,14 @@ typedef struct svb_shared_display {
     uint32_t reserved[6];
 } svb_shared_display;
 
+/* What the driver should render ([render] in the bridge ini), computed by
+ * the bridge from its config and the phone's DISPLAY_INFO. */
+typedef struct svb_shared_render {
+    uint32_t seq;
+    uint32_t flags;   /* SVB_RENDER_* */
+    float fov_tan[4]; /* outer, inner, up, down tangents, left eye */
+} svb_shared_render;
+
 typedef struct svb_shared_block {
     uint32_t magic;
     uint32_t version;
@@ -76,9 +90,10 @@ typedef struct svb_shared_block {
     svb_shared_display display;
     /* Display choice from the bridge's ini ([display]), written once at start.
      * All zero from an older bridge: the driver keeps its own settings. */
-    char display_target[32]; /* svb_display_target_parse text, NUL terminated */
-    uint32_t display_flags;  /* SVB_DISPLAY_OPT_* */
-    uint32_t reserved[30];   /* pads the ring to offset 256 */
+    char display_target[32];  /* svb_display_target_parse text, NUL terminated */
+    uint32_t display_flags;   /* SVB_DISPLAY_OPT_* */
+    svb_shared_render render; /* zero from an older bridge */
+    uint32_t reserved[24];    /* pads the ring to offset 256 */
     svb_shared_pose_entry ring[SVB_SHM_RING];
 } svb_shared_block;
 
@@ -101,12 +116,25 @@ typedef struct svb_pose_state {
 
 /* ---- Mapping (platform) -------------------------------------------------- */
 
-typedef struct svb_shm {
-    svb_shared_block *block;
+/* A named shared memory region of a fixed size. */
+typedef struct svb_shm_region {
+    void *ptr;
+    size_t size;
     void *handle; /* HANDLE on Windows */
     int fd;       /* POSIX */
     bool owner;
     char name[64];
+} svb_shm_region;
+
+/* Create (or take over) a zero-filled region; the creator writes it. */
+svb_status svb_shm_region_create(svb_shm_region *r, const char *name, size_t size);
+/* Map an existing region; SVB_ERR_IO if absent or smaller than size. */
+svb_status svb_shm_region_open(svb_shm_region *r, const char *name, size_t size, bool writable);
+void svb_shm_region_close(svb_shm_region *r);
+
+typedef struct svb_shm {
+    svb_shared_block *block;
+    svb_shm_region region;
 } svb_shm;
 
 /* Bridge side: create (or take over) the block and initialise it. */
@@ -143,6 +171,16 @@ void svb_shared_write_display_options(svb_shared_block *b, const char *target, b
 /* False if the bridge did not set them (older bridge). target_cap >= 32. */
 bool svb_shared_read_display_options(const svb_shared_block *b, char *target, size_t target_cap,
                                      bool *extend);
+
+/* Render choice. seq = 0 (older bridge, or no FOV yet) means none. */
+typedef struct svb_render_state {
+    bool fov_set; /* false: the driver keeps its own FOV settings */
+    svb_fov fov;
+    bool mark_strip;
+} svb_render_state;
+
+void svb_shared_write_render(svb_shared_block *b, const svb_render_state *r);
+bool svb_shared_read_render(const svb_shared_block *b, svb_render_state *out);
 
 /* True if the block has the expected magic, version and size. */
 bool svb_shared_valid(const svb_shared_block *b);

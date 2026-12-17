@@ -69,6 +69,30 @@ static bool same_display(const svb_display_state *a, const svb_display_state *b)
     return same;
 }
 
+/* What the driver should render, from [render] and the phone's lens FOV
+ * (NULL until the phone sends DISPLAY_INFO). */
+static void publish_render(svb_bridge *b, const svb_fov *lens)
+{
+    if (!b->shm_open) {
+        return;
+    }
+    svb_render_state r;
+    memset(&r, 0, sizeof r);
+    r.mark_strip = b->cfg.mark_strip;
+    r.fov_set = svb_fov_compute(&b->cfg.fov, lens, &r.fov);
+    svb_shared_write_render(b->shm.block, &r);
+    if (r.fov_set) {
+        SVB_INFO("render fov (%s, overscan %.2f): left eye tan outer %.3f inner %.3f up %.3f down "
+                 "%.3f%s",
+                 svb_fov_mode_str(b->cfg.fov.mode), (double)b->cfg.fov.overscan,
+                 (double)r.fov.tan_outer, (double)r.fov.tan_inner, (double)r.fov.tan_up,
+                 (double)r.fov.tan_down, r.mark_strip ? ", pose mark strip" : "");
+    } else if (lens) {
+        SVB_WARN("render fov: [render] gives a field of view out of range; the driver keeps its "
+                 "own");
+    }
+}
+
 static void cb_display(void *ctx, int client_index, const svb_display_info *di)
 {
     svb_bridge *b = ctx;
@@ -90,6 +114,8 @@ static void cb_display(void *ctx, int client_index, const svb_display_info *di)
              b->session.clients[client_index].name, (unsigned)d.width, (unsigned)d.height,
              (double)d.refresh_hz, (double)d.ipd_m * 1000.0, (double)d.fov_tan[0],
              (double)d.fov_tan[1], (double)d.fov_tan[2], (double)d.fov_tan[3]);
+    const svb_fov lens = {d.fov_tan[0], d.fov_tan[1], d.fov_tan[2], d.fov_tan[3]};
+    publish_render(b, &lens);
 }
 
 /* ---- Lifecycle ---------------------------------------------------------- */
@@ -146,6 +172,7 @@ svb_status svb_bridge_init(svb_bridge *b, const svb_config *cfg, volatile sig_at
         svb_shared_write_display_options(b->shm.block, cfg->display_target, cfg->display_extend);
         SVB_INFO("shared memory %s ready for the driver (display target %s, extend %s)",
                  SVB_SHM_NAME, cfg->display_target, cfg->display_extend ? "on" : "off");
+        publish_render(b, NULL);
     }
 
     svb_orientation_init(&b->orient, cfg->world, cfg->mount);
@@ -159,6 +186,10 @@ svb_status svb_bridge_init(svb_bridge *b, const svb_config *cfg, volatile sig_at
 
 void svb_bridge_destroy(svb_bridge *b)
 {
+    if (b->frames_open) {
+        svb_frame_shm_close(&b->frames);
+        b->frames_open = false;
+    }
     if (b->shm_open) {
         svb_shm_close(&b->shm);
         b->shm_open = false;
@@ -175,7 +206,7 @@ void svb_bridge_destroy(svb_bridge *b)
 
 static void handle_control(svb_bridge *b, const char *cmd, const svb_addr *from)
 {
-    char reply[256];
+    char reply[384];
     if (strcmp(cmd, SVB_CMD_RECENTER) == 0) {
         svb_orientation_request_recenter(&b->orient);
         SVB_INFO("recenter requested on the control port");
@@ -189,9 +220,10 @@ static void handle_control(svb_bridge *b, const char *cmd, const svb_addr *from)
         const int a = b->session.active;
         snprintf(reply, sizeof reply,
                  "source=%s poses=%" PRIu64 " last_pose_id=%" PRIu64
-                 " yaw=%.1f pitch=%.1f roll=%.1f",
+                 " yaw=%.1f pitch=%.1f roll=%.1f driver=%s frames_forwarded=%" PRIu64,
                  a >= 0 ? b->session.clients[a].name : "none", b->session.stats.poses,
-                 b->last_pose_id, e.yaw, e.pitch, e.roll);
+                 b->last_pose_id, e.yaw, e.pitch, e.roll, b->frames_open ? "yes" : "no",
+                 b->frames_forwarded);
     } else {
         snprintf(reply, sizeof reply, "error: unknown command");
     }
@@ -209,6 +241,124 @@ static void drain_control(svb_bridge *b)
         }
         buf[n] = '\0';
         handle_control(b, (const char *)buf, &from);
+    }
+}
+
+/* ---- Frames from the driver --------------------------------------------- */
+
+enum {
+    FRAMES_OPEN_RETRY_US = 1000000,
+    RENDER_RESEND_US = 500000, /* like the keepalive: a new phone learns it quickly */
+};
+
+/* The active client, if it speaks the extensions. */
+static const svb_client *extended_client(const svb_bridge *b)
+{
+    const int a = b->session.active;
+    if (a < 0 || !b->session.clients[a].used || !b->session.clients[a].extended) {
+        return NULL;
+    }
+    return &b->session.clients[a];
+}
+
+static void send_render_info(svb_bridge *b, const svb_client *c, const svb_render_info *r)
+{
+    const svb_render_info_pkt pkt = {
+        (uint16_t)r->eye_width,
+        (uint16_t)r->eye_height,
+        (uint16_t)r->image_top,
+        (uint16_t)r->mark_cell_px,
+        SVB_RENDER_INFO_FRAME_POSES,
+        r->fov.tan_outer,
+        r->fov.tan_inner,
+        r->fov.tan_up,
+        r->fov.tan_down,
+    };
+    uint8_t buf[128];
+    size_t n = 0;
+    svb_bundle_writer w;
+    svb_bundle_begin(&w, buf, sizeof buf, ++b->out_number);
+    svb_bundle_add_render_info(&w, &pkt);
+    if (svb_bundle_end(&w, &n) == SVB_OK) {
+        cb_send(b, &c->addr, buf, n);
+    }
+}
+
+static void send_frame_pose(svb_bridge *b, const svb_client *c, const svb_frame_state *f)
+{
+    const svb_frame_pose fp = {f->pose_id, f->frame_index, f->delta, f->prediction_s};
+    uint8_t buf[128];
+    size_t n = 0;
+    svb_bundle_writer w;
+    svb_bundle_begin(&w, buf, sizeof buf, ++b->out_number);
+    svb_bundle_add_frame_pose(&w, &fp);
+    if (svb_bundle_end(&w, &n) == SVB_OK) {
+        cb_send(b, &c->addr, buf, n);
+    }
+}
+
+static bool same_render(const svb_render_info *a, const svb_render_info *b)
+{
+    return a->eye_width == b->eye_width && a->eye_height == b->eye_height &&
+           a->image_top == b->image_top && a->mark_cell_px == b->mark_cell_px &&
+           a->fov.tan_outer == b->fov.tan_outer && a->fov.tan_inner == b->fov.tan_inner &&
+           a->fov.tan_up == b->fov.tan_up && a->fov.tan_down == b->fov.tan_down;
+}
+
+static void poll_frames(svb_bridge *b, int64_t now)
+{
+    if (b->frames_open && !svb_frame_valid(b->frames.block)) {
+        SVB_INFO("the SteamVR driver closed its frame channel");
+        svb_frame_shm_close(&b->frames);
+        b->frames_open = false;
+        b->render_known = false;
+    }
+    if (!b->frames_open) {
+        if (now < b->next_frames_open_us) {
+            return;
+        }
+        b->next_frames_open_us = now + FRAMES_OPEN_RETRY_US;
+        if (svb_frame_shm_open(&b->frames, SVB_FRAME_SHM_NAME) != SVB_OK) {
+            return;
+        }
+        if (!svb_frame_valid(b->frames.block)) {
+            svb_frame_shm_close(&b->frames);
+            return;
+        }
+        b->frames_open = true;
+        b->frames_cursor = 0;
+        SVB_INFO("connected to the SteamVR driver's frame channel");
+    }
+
+    svb_render_info r;
+    const svb_client *c = extended_client(b);
+    if (svb_frame_read_render(b->frames.block, &r)) {
+        const bool changed = !b->render_known || !same_render(&r, &b->render_sent);
+        if (changed) {
+            SVB_INFO("driver renders %ux%u per eye below %u rows, mark cell %u px, tan outer %.3f "
+                     "inner %.3f up %.3f down %.3f",
+                     (unsigned)r.eye_width, (unsigned)r.eye_height, (unsigned)r.image_top,
+                     (unsigned)r.mark_cell_px, (double)r.fov.tan_outer, (double)r.fov.tan_inner,
+                     (double)r.fov.tan_up, (double)r.fov.tan_down);
+        }
+        /* At once for a new connection, so the phone maps the first frames right. */
+        const bool new_client = c && c->handshake_seq != b->render_client_seq;
+        if (c && (changed || new_client || now >= b->next_render_send_us)) {
+            send_render_info(b, c, &r);
+            b->next_render_send_us = now + RENDER_RESEND_US;
+            b->render_client_seq = c->handshake_seq;
+        }
+        b->render_sent = r;
+        b->render_known = true;
+    }
+
+    svb_frame_state frames[SVB_FRAME_RING];
+    const size_t n = svb_frame_read_new(b->frames.block, &b->frames_cursor, frames, SVB_FRAME_RING);
+    for (size_t i = 0; i < n && c; i++) {
+        if (frames[i].matched) {
+            send_frame_pose(b, c, &frames[i]);
+            b->frames_forwarded++;
+        }
     }
 }
 
@@ -273,7 +423,9 @@ svb_status svb_bridge_run(svb_bridge *b)
     svb_udp *socks[2] = {&b->pose_sock, &b->control_sock};
     bool ready[2];
     while (!*b->stop_flag) {
-        if (svb_net_wait(socks, ready, 2, 20) != SVB_OK) {
+        /* Short waits while SteamVR shows frames: FRAME_POSE must reach the
+         * phone before the frame's video does. */
+        if (svb_net_wait(socks, ready, 2, b->frames_open ? 2 : 20) != SVB_OK) {
             SVB_ERROR("socket wait failed");
             return SVB_ERR_IO;
         }
@@ -287,6 +439,9 @@ svb_status svb_bridge_run(svb_bridge *b)
         svb_session_tick(&b->session, now);
         if (b->shm_open) {
             svb_shared_set_status(b->shm.block, now, b->session.active >= 0);
+        }
+        if (b->shm_open) {
+            poll_frames(b, now);
         }
         log_stats(b, now);
     }

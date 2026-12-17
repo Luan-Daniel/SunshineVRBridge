@@ -131,6 +131,9 @@ int main(int argc, char **argv)
     const int64_t period = 1000000 / opt.rate_hz;
     int64_t next_pose = start;
     uint64_t sent = 0, pongs = 0;
+    uint64_t render_infos = 0, frame_poses = 0;
+    svb_frame_pose last_frame;
+    memset(&last_frame, 0, sizeof last_frame);
     svb_udp *socks[1] = {&sock};
 
     while (svb_clock_now_us() - start < (int64_t)(opt.seconds * 1e6)) {
@@ -229,6 +232,23 @@ int main(int argc, char **argv)
             if (svb_proto_decode(buf, n, &d) != SVB_OK || d.count != 1) {
                 continue;
             }
+            if (d.packets[0].type == SVB_PKT_EXT_RENDER_INFO) {
+                const svb_render_info_pkt *ri = &d.packets[0].u.render_info;
+                if (render_infos++ == 0) {
+                    printf("render info: %ux%u per eye below %u rows, mark cell %u, tan outer %.3f "
+                           "inner %.3f up %.3f down %.3f\n",
+                           (unsigned)ri->eye_width, (unsigned)ri->eye_height,
+                           (unsigned)ri->image_top, (unsigned)ri->mark_cell_px,
+                           (double)ri->tan_outer, (double)ri->tan_inner, (double)ri->tan_up,
+                           (double)ri->tan_down);
+                }
+                continue;
+            }
+            if (d.packets[0].type == SVB_PKT_EXT_FRAME_POSE) {
+                frame_poses++;
+                last_frame = d.packets[0].u.frame_pose;
+                continue;
+            }
             if (d.packets[0].type == SVB_PKT_PING_PONG) {
                 const int32_t id = d.packets[0].u.ping_id;
                 svb_bundle_writer w;
@@ -246,6 +266,12 @@ int main(int argc, char **argv)
         }
     }
     printf("sent %" PRIu64 " poses, answered %" PRIu64 " pings\n", sent, pongs);
+    if (frame_poses > 0) {
+        printf("got %" PRIu64 " render infos and %" PRIu64 " frame poses; last: pose %" PRIu64
+               ", frame %" PRIu64 ", predicted %.1f ms\n",
+               render_infos, frame_poses, last_frame.pose_id, last_frame.frame_index,
+               (double)last_frame.prediction_s * 1000.0);
+    }
     svb_udp_close(&sock);
     svb_net_cleanup();
     return connected ? EXIT_SUCCESS : EXIT_FAILURE;

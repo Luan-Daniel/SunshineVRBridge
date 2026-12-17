@@ -21,6 +21,9 @@ svb_target_defaults(svbbridge)
 
 add_executable(sunshinevrbridge src/main.c)
 target_link_libraries(sunshinevrbridge PRIVATE svbbridge)
+if(WIN32)
+    target_link_libraries(sunshinevrbridge PRIVATE winmm) # 1 ms timer for the frame forwarding
+endif()
 svb_target_defaults(sunshinevrbridge)
 
 install(TARGETS sunshinevrbridge RUNTIME DESTINATION bin)

@@ -53,6 +53,8 @@ typedef struct svb_client {
     char name[SVB_ADDR_STR_MAX];
     svb_handshake hs;
     bool extended; /* moonlightVRmod: speaks the extensions */
+    uint64_t
+        handshake_seq; /* session-wide count at its last handshake: new connection if it changes */
     uint64_t last_packet_number;
     int64_t last_rx_us;
     int64_t last_pose_us;
@@ -100,6 +102,7 @@ typedef struct svb_session {
     uint8_t sensor_id;
     uint32_t ping_seed;
     int active; /* client index, -1 if none */
+    uint64_t handshakes;
     svb_client clients[SVB_MAX_CLIENTS];
     svb_session_stats stats;
 } svb_session;

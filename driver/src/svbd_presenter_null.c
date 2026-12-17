@@ -55,7 +55,7 @@ void svbd_presenter_next_index(svbd_presenter *p, const uint64_t handles[2], uin
 }
 
 void svbd_presenter_submit_layer(svbd_presenter *p, const uint64_t textures[2],
-                                 const svbd_texture_bounds bounds[2], svb_quat rendered)
+                                 const svbd_texture_bounds bounds[2], const svb_quat rendered[2])
 {
     (void)p;
     (void)textures;
@@ -86,4 +86,19 @@ svb_quat svbd_presenter_frame_rotation(const svbd_presenter *p)
 {
     (void)p;
     return (svb_quat){1.0f, 0.0f, 0.0f, 0.0f};
+}
+
+void svbd_presenter_stats(svbd_presenter *p, char *buf, size_t cap)
+{
+    (void)p;
+    if (cap > 0) {
+        buf[0] = '\0';
+    }
+}
+
+void svbd_presenter_window_size(const svbd_presenter *p, uint32_t *width, uint32_t *height)
+{
+    (void)p;
+    *width = 0;
+    *height = 0;
 }

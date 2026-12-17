@@ -21,6 +21,22 @@ The reader averages the central half of each cell, so blur at the cell edges doe
 The C code is in [`core/src/pose_mark.c`](../core/src/pose_mark.c); the client reimplements
 the reader in a shader.
 
+## Where it goes, and the strip option
+
+The mark sits at stream (0, 0), the top-left corner of the left eye: with a Cardboard-style
+lens that corner is at the edge of the view. moonlightVRmod reads it and covers it before the
+lens correction, but the pixels under it are still lost, and the client has to hide it.
+
+With `mark_strip = true` in the bridge's `[render]` section (or `"mark_strip": true` in the
+driver settings), the driver keeps the top `4 * cell` rows of the stream (64 with 16 px cells)
+for the mark: both eyes render and show below that strip, the strip is black except for the
+mark, and nothing of the image is covered. The cost is those rows of vertical resolution
+(about 6 % at 1080 rows). The phone learns where the eye images start from RENDER_INFO
+(`image_top`, [protocol.md](protocol.md)), so this needs a moonlightVRmod that reads it.
+
+The cell size is in stream pixels: the virtual monitor must have the stream's resolution
+(the driver logs a warning otherwise, and RENDER_INFO reports the scaled cell size).
+
 ## Measuring with `svb_posemark`
 
 1. On the streaming PC, run `svb_posemark window --monitor N --busy` on the monitor Sunshine

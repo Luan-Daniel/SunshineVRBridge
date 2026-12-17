@@ -7,9 +7,11 @@
  * host captures (display_target: by default the virtual one), then stamp the pose ID of the frame
  * in the top-left corner of the left eye (see docs/pose-mark.md).
  *
- * Only the first layer of a frame is drawn: overlays are composited by
- * vrcompositor into the scene layer anyway unless an app asks for a
- * separate layer, which the MVP does not need.
+ * The compositor calls SubmitLayer once per layer (the scene, then every
+ * overlay: dashboard, SteamVR hub, keyboard...). All of them are drawn, in
+ * order, the first one opaque and the others alpha blended over it. When
+ * the pose mark has its own strip (mark_strip), the eye images start below
+ * it and the strip is black except for the mark.
  *
  * Calls arrive from several vrserver threads, so everything runs under one
  * lock. The window lives on its own thread with a message loop.
@@ -23,6 +25,7 @@
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <dxgi1_2.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -33,7 +36,9 @@
 enum {
     MAX_SETS = 64,
     MAX_SYNC = 8,
+    MAX_LAYERS = 16,
     SYNC_TIMEOUT_MS = 100,
+    DIAG_FRAMES = 3, /* frames logged in detail after the layer layout changes */
 };
 
 typedef struct swap_set {
@@ -56,8 +61,15 @@ typedef struct sync_entry {
 } sync_entry;
 
 typedef struct blit_constants {
-    float uv[4]; /* u_min, v_min, u_max, v_max */
+    float uv[4];   /* u_min, v_min, u_max, v_max */
+    float mode[4]; /* x: 1 = opaque (scene layer), 0 = keep the texture's alpha */
 } blit_constants;
+
+typedef struct layer {
+    uint64_t tex[2];
+    svbd_texture_bounds bounds[2];
+    svb_quat rotation[2];
+} layer;
 
 struct svbd_presenter {
     svbd_settings s;
@@ -73,6 +85,7 @@ struct svbd_presenter {
     ID3D11SamplerState *sampler;
     ID3D11Buffer *constants;
     ID3D11RasterizerState *raster;
+    ID3D11BlendState *blend_over;
 
     /* Window thread. */
     HANDLE thread;
@@ -96,26 +109,38 @@ struct svbd_presenter {
     sync_entry syncs[MAX_SYNC];
 
     /* Frame being built. */
-    bool have_layer;
-    uint64_t layer_tex[2];
-    svbd_texture_bounds layer_bounds[2];
-    svb_quat layer_rotation;
+    layer layers[MAX_LAYERS];
+    uint32_t layer_count;
+    uint32_t layers_dropped;
+    svb_quat layer_rotation; /* first layer, left eye */
     bool frame_ready;
+
+    /* Diagnostics (docs/driver.md, "Reading the log"). */
+    uint64_t frames;
+    uint64_t frames_no_texture;
+    uint64_t frames_sync_timeout;
+    uint32_t last_layer_count;
+    uint32_t diag_left;
+    uint32_t max_layers;
+    float max_eye_pose_deg;   /* left vs right mHmdPose of a layer */
+    float max_layer_pose_deg; /* layer n vs layer 0 */
 };
 
-static const char BLIT_HLSL[] =
-    "cbuffer B : register(b0) { float4 uv; };\n"
-    "Texture2D t : register(t0);\n"
-    "SamplerState s : register(s0);\n"
-    "struct V { float4 pos : SV_Position; float2 uv : TEXCOORD0; };\n"
-    "V vs(uint id : SV_VertexID) {\n"
-    "    V o;\n"
-    "    float2 p = float2((id << 1) & 2, id & 2);\n"
-    "    o.pos = float4(p * float2(2, -2) + float2(-1, 1), 0, 1);\n"
-    "    o.uv = lerp(uv.xy, uv.zw, p);\n"
-    "    return o;\n"
-    "}\n"
-    "float4 ps(V i) : SV_Target { return float4(t.Sample(s, i.uv).rgb, 1); }\n";
+static const char BLIT_HLSL[] = "cbuffer B : register(b0) { float4 uv; float4 mode; };\n"
+                                "Texture2D t : register(t0);\n"
+                                "SamplerState s : register(s0);\n"
+                                "struct V { float4 pos : SV_Position; float2 uv : TEXCOORD0; };\n"
+                                "V vs(uint id : SV_VertexID) {\n"
+                                "    V o;\n"
+                                "    float2 p = float2((id << 1) & 2, id & 2);\n"
+                                "    o.pos = float4(p * float2(2, -2) + float2(-1, 1), 0, 1);\n"
+                                "    o.uv = lerp(uv.xy, uv.zw, p);\n"
+                                "    return o;\n"
+                                "}\n"
+                                "float4 ps(V i) : SV_Target {\n"
+                                "    float4 c = t.Sample(s, i.uv);\n"
+                                "    return float4(c.rgb, mode.x > 0.5 ? 1.0 : c.a);\n"
+                                "}\n";
 
 /* ---- Helpers ---------------------------------------------------------------- */
 
@@ -378,9 +403,20 @@ static bool create_shaders(svbd_presenter *p)
     rd.FillMode = D3D11_FILL_SOLID;
     rd.CullMode = D3D11_CULL_NONE;
     rd.DepthClipEnable = TRUE;
+    D3D11_BLEND_DESC bl;
+    memset(&bl, 0, sizeof bl);
+    bl.RenderTarget[0].BlendEnable = TRUE;
+    bl.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
+    bl.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+    bl.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+    bl.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+    bl.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO;
+    bl.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    bl.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
     return SUCCEEDED(ID3D11Device_CreateSamplerState(p->dev, &sd, &p->sampler)) &&
            SUCCEEDED(ID3D11Device_CreateBuffer(p->dev, &bd, NULL, &p->constants)) &&
-           SUCCEEDED(ID3D11Device_CreateRasterizerState(p->dev, &rd, &p->raster));
+           SUCCEEDED(ID3D11Device_CreateRasterizerState(p->dev, &rd, &p->raster)) &&
+           SUCCEEDED(ID3D11Device_CreateBlendState(p->dev, &bl, &p->blend_over));
 }
 
 static bool create_device(svbd_presenter *p)
@@ -535,6 +571,7 @@ void svbd_presenter_destroy(svbd_presenter *p)
     if (p->window_ready) {
         CloseHandle(p->window_ready);
     }
+    SAFE_RELEASE(ID3D11BlendState, p->blend_over);
     SAFE_RELEASE(ID3D11RasterizerState, p->raster);
     SAFE_RELEASE(ID3D11Buffer, p->constants);
     SAFE_RELEASE(ID3D11SamplerState, p->sampler);
@@ -628,6 +665,8 @@ svb_status svbd_presenter_create_swap_set(svbd_presenter *p, uint32_t pid, uint3
             for (int k = 0; k < 3; k++) {
                 handles_out[k] = handle_to_u64(set->handle[k]);
             }
+            svbd_log("swap set %d for pid %u: %ux%u format %u%s x%u", (int)(set - p->sets), pid,
+                     width, height, format, set->srgb ? " (sRGB)" : "", set->samples);
         } else {
             svbd_log("swap set %ux%u format %u x%u failed", width, height, format, samples);
             free_set(set);
@@ -661,29 +700,106 @@ void svbd_presenter_destroy_all(svbd_presenter *p, uint32_t pid)
 void svbd_presenter_next_index(svbd_presenter *p, const uint64_t handles[2], uint32_t indices[2])
 {
     EnterCriticalSection(&p->lock);
+    swap_set *sets[2] = {find_set(p, handles[0], NULL), find_set(p, handles[1], NULL)};
     for (int eye = 0; eye < 2; eye++) {
-        swap_set *set = find_set(p, handles[eye], NULL);
-        if (set) {
-            set->index = (set->index + 1u) % 3u;
-            indices[eye] = set->index;
+        swap_set *set = sets[eye];
+        if (!set) {
+            continue;
         }
+        /* Both eyes can share one set (one texture, two halves): advance it
+         * once per frame, or the eyes would get different textures, one of
+         * them a frame behind. */
+        if (eye == 0 || set != sets[0]) {
+            set->index = (set->index + 1u) % 3u;
+        }
+        indices[eye] = set->index;
     }
     LeaveCriticalSection(&p->lock);
 }
 
 void svbd_presenter_submit_layer(svbd_presenter *p, const uint64_t textures[2],
-                                 const svbd_texture_bounds bounds[2], svb_quat rendered)
+                                 const svbd_texture_bounds bounds[2], const svb_quat rendered[2])
 {
     EnterCriticalSection(&p->lock);
-    if (!p->have_layer) { /* first layer = scene; see the header comment */
-        p->have_layer = true;
-        p->layer_tex[0] = textures[0];
-        p->layer_tex[1] = textures[1];
-        p->layer_bounds[0] = bounds[0];
-        p->layer_bounds[1] = bounds[1];
-        p->layer_rotation = rendered;
+    if (p->layer_count < MAX_LAYERS) {
+        layer *l = &p->layers[p->layer_count];
+        for (int eye = 0; eye < 2; eye++) {
+            l->tex[eye] = textures[eye];
+            l->bounds[eye] = bounds[eye];
+            l->rotation[eye] = rendered[eye];
+        }
+        if (p->layer_count == 0) {
+            p->layer_rotation = rendered[0];
+        }
+        p->layer_count++;
+    } else {
+        p->layers_dropped++;
     }
     LeaveCriticalSection(&p->lock);
+}
+
+static float deg_between(svb_quat a, svb_quat b)
+{
+    return svb_quat_angle_between(a, b) * 57.29578f;
+}
+
+/* Logs the layout of the first frames after it changes, and keeps the
+ * largest pose differences for the periodic summary. */
+static void diagnose_layers(svbd_presenter *p)
+{
+    if (p->layer_count != p->last_layer_count) {
+        p->last_layer_count = p->layer_count;
+        p->diag_left = DIAG_FRAMES;
+    }
+    if (p->layer_count > p->max_layers) {
+        p->max_layers = p->layer_count;
+    }
+    for (uint32_t i = 0; i < p->layer_count; i++) {
+        const layer *l = &p->layers[i];
+        const float eyes = deg_between(l->rotation[0], l->rotation[1]);
+        const float to_first = deg_between(l->rotation[0], p->layers[0].rotation[0]);
+        if (eyes > p->max_eye_pose_deg) {
+            p->max_eye_pose_deg = eyes;
+        }
+        if (to_first > p->max_layer_pose_deg) {
+            p->max_layer_pose_deg = to_first;
+        }
+        if (p->diag_left == 0) {
+            continue;
+        }
+        uint32_t k[2] = {0, 0};
+        const swap_set *set[2] = {find_set(p, l->tex[0], &k[0]), find_set(p, l->tex[1], &k[1])};
+        svbd_log("frame %llu layer %u/%u: L set %d tex %u uv %.2f,%.2f-%.2f,%.2f | R set %d tex %u "
+                 "uv %.2f,%.2f-%.2f,%.2f | eyes %.2f deg apart, %.2f deg from layer 0",
+                 (unsigned long long)p->frames, i + 1u, p->layer_count,
+                 set[0] ? (int)(set[0] - p->sets) : -1, k[0], (double)l->bounds[0].u_min,
+                 (double)l->bounds[0].v_min, (double)l->bounds[0].u_max, (double)l->bounds[0].v_max,
+                 set[1] ? (int)(set[1] - p->sets) : -1, k[1], (double)l->bounds[1].u_min,
+                 (double)l->bounds[1].v_min, (double)l->bounds[1].u_max, (double)l->bounds[1].v_max,
+                 (double)eyes, (double)to_first);
+    }
+    if (p->diag_left > 0) {
+        p->diag_left--;
+    }
+}
+
+void svbd_presenter_stats(svbd_presenter *p, char *buf, size_t cap)
+{
+    EnterCriticalSection(&p->lock);
+    (void)snprintf(buf, cap,
+                   "frames %llu, layers max %u (dropped %u), no texture %llu, sync timeouts %llu, "
+                   "max eye pose diff %.2f deg, max layer pose diff %.2f deg",
+                   (unsigned long long)p->frames, p->max_layers, p->layers_dropped,
+                   (unsigned long long)p->frames_no_texture,
+                   (unsigned long long)p->frames_sync_timeout, (double)p->max_eye_pose_deg,
+                   (double)p->max_layer_pose_deg);
+    LeaveCriticalSection(&p->lock);
+}
+
+void svbd_presenter_window_size(const svbd_presenter *p, uint32_t *width, uint32_t *height)
+{
+    *width = p->width;
+    *height = p->height;
 }
 
 svb_quat svbd_presenter_frame_rotation(const svbd_presenter *p)
@@ -723,28 +839,40 @@ static IDXGIKeyedMutex *sync_mutex(svbd_presenter *p, uint64_t handle)
     return m;
 }
 
-static void draw_eye(svbd_presenter *p, int eye)
+/* Rows of the window above the eye images: the strip scaled to the window. */
+static float image_top_px(const svbd_presenter *p)
+{
+    const uint32_t top = svbd_image_top(&p->s);
+    if (top == 0 || p->s.eye_height == 0) {
+        return 0.0f;
+    }
+    return (float)top * (float)p->height / (float)p->s.eye_height;
+}
+
+static bool draw_eye(svbd_presenter *p, const layer *l, int eye, bool opaque)
 {
     uint32_t k = 0;
-    swap_set *set = find_set(p, p->layer_tex[eye], &k);
+    swap_set *set = find_set(p, l->tex[eye], &k);
     if (!set) {
-        return;
+        return false;
     }
     if (set->samples > 1) {
         ID3D11DeviceContext_ResolveSubresource(p->ctx, (ID3D11Resource *)set->resolved[k], 0,
                                                (ID3D11Resource *)set->tex[k], 0, set->view_format);
     }
-    const svbd_texture_bounds *b = &p->layer_bounds[eye];
-    const blit_constants c = {{b->u_min, b->v_min, b->u_max, b->v_max}};
+    const svbd_texture_bounds *b = &l->bounds[eye];
+    const blit_constants c = {{b->u_min, b->v_min, b->u_max, b->v_max},
+                              {opaque ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f}};
     ID3D11DeviceContext_UpdateSubresource(p->ctx, (ID3D11Resource *)p->constants, 0, NULL, &c, 0,
                                           0);
     /* The window may not have the stream's exact size (fallback window):
      * scale the side-by-side layout to it. */
+    const float top = image_top_px(p);
     D3D11_VIEWPORT vp;
     vp.Width = (float)p->width * 0.5f;
-    vp.Height = (float)p->height;
+    vp.Height = (float)p->height - top;
     vp.TopLeftX = eye == 0 ? 0.0f : vp.Width;
-    vp.TopLeftY = 0.0f;
+    vp.TopLeftY = top;
     vp.MinDepth = 0.0f;
     vp.MaxDepth = 1.0f;
     ID3D11RenderTargetView *rtv = set->srgb ? p->rtv_srgb : p->rtv_unorm;
@@ -754,6 +882,7 @@ static void draw_eye(svbd_presenter *p, int eye)
     ID3D11DeviceContext_Draw(p->ctx, 3, 0);
     ID3D11ShaderResourceView *none = NULL;
     ID3D11DeviceContext_PSSetShaderResources(p->ctx, 0, 1, &none);
+    return true;
 }
 
 static void draw_mark(svbd_presenter *p, uint64_t pose_id)
@@ -783,21 +912,40 @@ static void draw_mark(svbd_presenter *p, uint64_t pose_id)
 void svbd_presenter_present(svbd_presenter *p, uint64_t sync_texture, uint64_t pose_id)
 {
     EnterCriticalSection(&p->lock);
-    if (!p->have_layer) {
+    if (p->layer_count == 0) {
         LeaveCriticalSection(&p->lock);
         return;
     }
+    p->frames++;
+    diagnose_layers(p);
     IDXGIKeyedMutex *m = sync_mutex(p, sync_texture);
-    if (m && IDXGIKeyedMutex_AcquireSync(m, 0, SYNC_TIMEOUT_MS) == S_OK) {
+    const HRESULT sync = m ? IDXGIKeyedMutex_AcquireSync(m, 0, SYNC_TIMEOUT_MS) : E_FAIL;
+    if (sync != S_OK) {
+        p->frames_sync_timeout++;
+    }
+    if (sync == S_OK) {
+        const float black[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        ID3D11DeviceContext_ClearRenderTargetView(p->ctx, p->rtv_unorm, black);
         ID3D11DeviceContext_IASetPrimitiveTopology(p->ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         ID3D11DeviceContext_IASetInputLayout(p->ctx, NULL);
         ID3D11DeviceContext_VSSetShader(p->ctx, p->vs, NULL, 0);
         ID3D11DeviceContext_PSSetShader(p->ctx, p->ps, NULL, 0);
         ID3D11DeviceContext_VSSetConstantBuffers(p->ctx, 0, 1, &p->constants);
+        ID3D11DeviceContext_PSSetConstantBuffers(p->ctx, 0, 1, &p->constants);
         ID3D11DeviceContext_PSSetSamplers(p->ctx, 0, 1, &p->sampler);
         ID3D11DeviceContext_RSSetState(p->ctx, p->raster);
-        draw_eye(p, 0);
-        draw_eye(p, 1);
+        bool drawn = true;
+        for (uint32_t i = 0; i < p->layer_count; i++) {
+            const bool opaque = i == 0;
+            ID3D11DeviceContext_OMSetBlendState(p->ctx, opaque ? NULL : p->blend_over, NULL,
+                                                0xFFFFFFFFu);
+            drawn = draw_eye(p, &p->layers[i], 0, opaque) && drawn;
+            drawn = draw_eye(p, &p->layers[i], 1, opaque) && drawn;
+        }
+        if (!drawn) {
+            p->frames_no_texture++;
+        }
+        ID3D11DeviceContext_OMSetBlendState(p->ctx, NULL, NULL, 0xFFFFFFFFu);
         ID3D11DeviceContext_OMSetRenderTargets(p->ctx, 0, NULL, NULL);
         if (p->s.pose_mark) {
             draw_mark(p, pose_id);
@@ -806,7 +954,7 @@ void svbd_presenter_present(svbd_presenter *p, uint64_t sync_texture, uint64_t p
         IDXGIKeyedMutex_ReleaseSync(m, 0);
         p->frame_ready = true;
     }
-    p->have_layer = false;
+    p->layer_count = 0;
     LeaveCriticalSection(&p->lock);
 }
 
