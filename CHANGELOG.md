@@ -11,6 +11,9 @@
   reprojection alone was smooth).
 - With `steamvr_prediction` on, the pose mark carries the frame index (RENDER_INFO flag bit 1)
   instead of the pose ID, so each frame has a unique key for its FRAME_POSE.
+- Every shown frame now gets a FRAME_POSE: when SteamVR's prediction is not a plain
+  extrapolation of a reported pose, the driver uses the closest reported pose with an exact
+  delta (Gil's test: with prediction on, no frame had one, so the phone could not reproject).
 - With `steamvr_prediction` on, the sample age reported to SteamVR is averaged, so network
   jitter no longer becomes pose jitter.
 

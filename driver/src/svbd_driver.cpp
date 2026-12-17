@@ -397,6 +397,9 @@ class Hmd final : public vr::ITrackedDeviceServerDriver,
             if (m.local_velocity) {
                 matched_local_++;
             }
+            if (m.nearest) {
+                matched_nearest_++;
+            }
             prediction_us_sum_ += static_cast<uint64_t>(m.prediction_s * 1e6f);
         }
         if (frame_shm_.block) {
@@ -492,19 +495,24 @@ class Hmd final : public vr::ITrackedDeviceServerDriver,
     {
         const uint64_t frames = frames_.load();
         const uint64_t matched = matched_.load();
+        const uint64_t nearest = matched_nearest_.load();
+        const uint64_t extrapolated = matched - nearest;
         char pres[512] = "";
         if (presenter_) {
             svbd_presenter_stats(presenter_, pres, sizeof pres);
         }
         std::snprintf(buf, cap,
-                      "pose matched %llu of %llu frames (velocity read as head frame: %llu), "
-                      "mean SteamVR prediction %.1f ms; %s",
+                      "pose matched %llu of %llu frames (extrapolation explained %llu, velocity "
+                      "read as head frame %llu; closest pose %llu), mean SteamVR prediction "
+                      "%.1f ms; %s",
                       static_cast<unsigned long long>(matched),
                       static_cast<unsigned long long>(frames),
+                      static_cast<unsigned long long>(extrapolated),
                       static_cast<unsigned long long>(matched_local_.load()),
-                      matched ? static_cast<double>(prediction_us_sum_.load()) / 1000.0 /
-                                    static_cast<double>(matched)
-                              : 0.0,
+                      static_cast<unsigned long long>(nearest),
+                      extrapolated ? static_cast<double>(prediction_us_sum_.load()) / 1000.0 /
+                                         static_cast<double>(extrapolated)
+                                   : 0.0,
                       pres);
     }
 
@@ -548,6 +556,7 @@ class Hmd final : public vr::ITrackedDeviceServerDriver,
     std::atomic<uint64_t> frames_{0};
     std::atomic<uint64_t> matched_{0};
     std::atomic<uint64_t> matched_local_{0};
+    std::atomic<uint64_t> matched_nearest_{0};
     std::atomic<uint64_t> prediction_us_sum_{0};
     int64_t next_stats_us_ = 0; // Present thread only
     svb_frame_shm frame_shm_ = {};

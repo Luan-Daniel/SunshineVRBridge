@@ -81,7 +81,9 @@ with or without reprojection, while prediction off + reprojection was smooth. Wi
    finds the reported pose whose extrapolation gives that rotation (residual under 0.003 rad,
    newest first) and the delta between the two (`svbd_tracking_match`). Both readings of the
    velocity (world or head frame) are tried; the 10 s stats line in `vrserver.txt` says which
-   one vrserver uses.
+   one vrserver uses. If no extrapolation explains it (SteamVR's own filtering), the closest
+   recent pose (within 0.5 rad) is used: the delta is exact either way, only larger. The stats
+   line counts those as "closest pose".
 4. The pose ID goes into the frame's pose mark, and the pose ID with the delta goes to the
    bridge (shared memory `sunshineVRbridge-frame-v1`), which sends it to the phone as
    FRAME_POSE ([protocol.md](protocol.md)). The phone reprojects from the exact rendered

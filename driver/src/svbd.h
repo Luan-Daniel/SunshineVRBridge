@@ -117,6 +117,7 @@ typedef struct svbd_pose_match {
     float prediction_s;  /* how far SteamVR extrapolated with the velocity */
     float residual_rad;  /* what the extrapolation does not explain */
     bool local_velocity; /* matched with the velocity read as head-frame */
+    bool nearest;        /* no extrapolation explains it: the closest reported pose */
 } svbd_pose_match;
 
 typedef struct svbd_tracking svbd_tracking;
@@ -134,7 +135,10 @@ void svbd_tracking_reported(svbd_tracking *t, const svbd_hmd_pose *p, bool with_
 /* The reported pose this rendered rotation (the mHmdPose SteamVR passes with
  * each layer) comes from. SteamVR renders a rotation predicted from a
  * reported pose with its velocity; this finds the pose whose extrapolation
- * gives the rendered rotation and the rest as a delta. */
+ * gives the rendered rotation and the rest as a delta. When no extrapolation
+ * explains it (SteamVR predicts in its own way), it falls back to the
+ * closest recent pose (nearest): the delta is still exact, so the phone's
+ * reprojection is too. False only with no pose within SVBD_NEAREST_MAX_RAD. */
 bool svbd_tracking_match(const svbd_tracking *t, svb_quat rendered, svbd_pose_match *out);
 
 /* The shared block, or NULL while the bridge is not running. */

@@ -18,6 +18,9 @@ enum {
 /* Longest prediction accepted: SteamVR predicts to the photons of the next
  * frame, a few tens of milliseconds. */
 #define MATCH_MAX_PREDICTION_S 0.2f
+/* Fallback: closest of the last NEAREST_POSES reported poses, within this. */
+#define NEAREST_MAX_RAD 0.5f
+enum { NEAREST_POSES = 64 };
 
 typedef struct reported {
     uint64_t pose_id;
@@ -195,6 +198,25 @@ bool svbd_tracking_match(const svbd_tracking *t, svb_quat rendered, svbd_pose_ma
             if (r < 1e-4f) {
                 break; /* exact: no older pose can do better */
             }
+        }
+    }
+    if (found) {
+        return true;
+    }
+    /* Any reported pose works as the reference as long as the delta is
+     * exact: take the closest recent one, so the delta stays small. */
+    float nearest = NEAREST_MAX_RAD;
+    const unsigned n = t->history_count < NEAREST_POSES ? t->history_count : NEAREST_POSES;
+    for (unsigned i = 0; i < n; i++) {
+        const reported *h = &t->history[(t->history_next + HISTORY - 1u - i) % HISTORY];
+        const float a = svb_quat_angle_between(h->q, rendered);
+        if (a < nearest) {
+            nearest = a;
+            found = true;
+            out->pose_id = h->pose_id;
+            out->delta = svb_quat_normalize(svb_quat_mul(svb_quat_conj(h->q), rendered));
+            out->residual_rad = a;
+            out->nearest = true;
         }
     }
     return found;

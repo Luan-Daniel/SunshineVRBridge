@@ -209,7 +209,7 @@ static void test_tracking(void **state)
         assert_int_equal(m.pose_id, id);
         assert_true(svb_quat_angle_between(m.delta, SVB_QUAT_IDENTITY) < 1e-3f);
     }
-    const svb_quat other = svb_quat_from_axis_angle((svb_vec3){1, 0, 0}, 0.3f);
+    const svb_quat other = svb_quat_from_axis_angle((svb_vec3){1, 0, 0}, 1.2f);
     svbd_pose_match none;
     assert_false(svbd_tracking_match(t, other, &none));
     assert_int_equal(none.pose_id, 0);
@@ -278,9 +278,18 @@ static void test_match_with_velocity(void **state)
     assert_true(svbd_tracking_match(t, rendered_local, &m));
     assert_true(svb_quat_angle_between(rendered_local, rendered) < 1e-4f); /* same thing */
 
-    /* A rotation no velocity explains does not match. */
+    assert_false(m.nearest);
+
+    /* A rotation no velocity explains falls back to the closest pose, with
+     * an exact delta. */
     const svb_quat off = svb_quat_mul(svb_quat_from_axis_angle((svb_vec3){0, 0, 1}, 0.05f), q3);
-    assert_false(svbd_tracking_match(t, off, &m));
+    assert_true(svbd_tracking_match(t, off, &m));
+    assert_true(m.nearest);
+    assert_int_equal(m.pose_id, 3);
+    assert_true(svb_quat_angle_between(svb_quat_mul(q3, m.delta), off) < 1e-4f);
+    /* Nothing reported near it: no match. */
+    const svb_quat far = svb_quat_from_axis_angle((svb_vec3){0, 0, 1}, 1.5f);
+    assert_false(svbd_tracking_match(t, far, &m));
     svbd_tracking_destroy(t);
     svb_shm_close(&bridge);
 }
