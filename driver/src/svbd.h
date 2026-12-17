@@ -106,7 +106,8 @@ typedef struct svbd_hmd_pose {
     svb_vec3 omega_head;  /* rad/s, head frame */
     svb_vec3 omega_world; /* rad/s, world frame (what DriverPose_t wants) */
     int64_t sample_time_us;
-    int64_t age_us; /* now - sample time */
+    int64_t age_us;        /* now - sample time */
+    int64_t age_smooth_us; /* age averaged over the last ~32 samples (poseTimeOffset) */
 } svbd_hmd_pose;
 
 /* How a rendered rotation relates to a reported pose. */

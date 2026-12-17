@@ -55,7 +55,7 @@ override in `steamvr.vrsettings`):
 | `mark_cell_px` | 16 | pose mark cell size (12 x 4 cells) |
 | `mark_alternate` | true | draw the mark inverted on every other frame, so the encoder never repeats a stale mark |
 | `mark_strip` | false | keep the top rows for the mark, eyes below ([pose-mark.md](pose-mark.md)); the bridge's `[render] mark_strip` wins |
-| `steamvr_prediction` | true | report the angular velocity and the sample's age so SteamVR predicts (below); false = zero velocity |
+| `steamvr_prediction` | false | report the angular velocity and the sample's mean age so SteamVR predicts (below); false = zero velocity, the phone's reprojection corrects the latency |
 | `vsync_to_photons_ms` | 11 | `Prop_SecondsFromVsyncToPhotons`: how far past vsync SteamVR predicts |
 | `stale_ms` | 100 | poses older than this report "out of range" |
 
@@ -65,11 +65,16 @@ connect the phone before SteamVR.
 
 ## Prediction and the pose of each frame
 
-There is no pose prediction of our own: SteamVR predicts, and the phone corrects what is left.
+There is no pose prediction of our own. By default SteamVR does not predict either
+(`steamvr_prediction` false since 0.2.1): the phone's reprojection corrects the whole latency,
+and Gil's test (2026-12-17) showed SteamVR's prediction adding visible jitter in slow turns,
+with or without reprojection, while prediction off + reprojection was smooth. With
+`steamvr_prediction` true:
 
 1. A pose thread polls the shared memory every millisecond and sends each new sample to
-   SteamVR with its angular velocity (world frame) and `poseTimeOffset` = the sample's age
-   (negative, from the phone's sensor timestamp through the clock sync; at most 100 ms).
+   SteamVR with its angular velocity (world frame) and `poseTimeOffset` = the mean sample age
+   (negative, from the phone's sensor timestamp through the clock sync, averaged over ~32
+   samples so network jitter does not move the pose; at most 100 ms).
    SteamVR extrapolates it to the frame's photon time (vsync + `vsync_to_photons_ms`).
 2. The driver remembers the last 256 reported poses with their velocities.
 3. Each layer comes back with the rotation SteamVR rendered it with (`mHmdPose`). `Present`

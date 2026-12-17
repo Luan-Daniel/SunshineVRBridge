@@ -35,7 +35,7 @@ The mark sits at stream (0, 0), the top-left corner of the left eye: with a Card
 lens that corner is at the edge of the view. moonlightVRmod reads it and covers it before the
 lens correction, but the pixels under it are still lost, and the client has to hide it.
 
-With `mark_strip = true` in the bridge's `[render]` section (or `"mark_strip": true` in the
+Default since 0.2.1. With `mark_strip = true` in the bridge's `[render]` section (or `"mark_strip": true` in the
 driver settings), the driver keeps the top `4 * cell` rows of the stream (64 with 16 px cells)
 for the mark: both eyes render and show below that strip, the strip is black except for the
 mark, and nothing of the image is covered. The cost is those rows of vertical resolution

@@ -133,7 +133,8 @@ vr::DriverPose_t make_pose(const svbd_hmd_pose &p, const svbd_settings &s)
         pose.vecAngularVelocity[0] = p.omega_world.x;
         pose.vecAngularVelocity[1] = p.omega_world.y;
         pose.vecAngularVelocity[2] = p.omega_world.z;
-        double offset = -static_cast<double>(p.age_us) * 1e-6; // sample time, relative to now
+        // Mean sample age, not this sample's: its jitter would become pose jitter.
+        double offset = -static_cast<double>(p.age_smooth_us) * 1e-6;
         if (offset > 0.0) {
             offset = 0.0;
         } else if (offset < -0.1) {

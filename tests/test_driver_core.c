@@ -187,11 +187,19 @@ static void test_tracking(void **state)
         assert_int_equal(p.pose_id, id);
         assert_int_equal(p.age_us, 2000);
         assert_int_equal(p.sample_time_us, now - 2000);
+        assert_int_equal(p.age_smooth_us, 2000);
         svbd_tracking_reported(t, &p, false);
         svbd_tracking_reported(t, &p, false); /* keep-alive repeat: stored once */
     }
     svbd_tracking_poll(t, now, &p);
     assert_false(p.fresh); /* same pose again */
+
+    /* One late sample barely moves the mean age. */
+    const svb_pose_state late = pose(11, now - 34000, 1.1f);
+    svb_shared_write_pose(bridge.block, &late);
+    svbd_tracking_poll(t, now, &p);
+    assert_int_equal(p.age_us, 34000);
+    assert_int_equal(p.age_smooth_us, 3000);
 
     /* Zero velocity: the compositor hands back the rotations we reported. */
     for (uint64_t id = 1; id <= 10; id++) {

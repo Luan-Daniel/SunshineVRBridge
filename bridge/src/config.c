@@ -27,7 +27,7 @@ void svb_config_defaults(svb_config *cfg)
     snprintf(cfg->display_target, sizeof cfg->display_target, "auto");
     cfg->display_extend = true;
     svb_fov_config_defaults(&cfg->fov);
-    cfg->mark_strip = false;
+    cfg->mark_strip = true;
     cfg->opentrack_enabled = true;
     snprintf(cfg->opentrack_host, sizeof cfg->opentrack_host, "127.0.0.1");
     cfg->opentrack_port = 4242;

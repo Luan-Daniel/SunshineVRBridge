@@ -32,6 +32,7 @@ struct svbd_tracking {
     bool open;
     int64_t next_open_us;
     uint64_t last_pose_id;
+    int64_t age_smooth_us; /* < 0 until the first sample */
     reported history[HISTORY];
     unsigned history_next;
     unsigned history_count;
@@ -42,6 +43,7 @@ svbd_tracking *svbd_tracking_create(const svbd_settings *s)
     svbd_tracking *t = calloc(1, sizeof *t);
     if (t) {
         t->s = *s;
+        t->age_smooth_us = -1;
     }
     return t;
 }
@@ -115,7 +117,14 @@ void svbd_tracking_poll(svbd_tracking *t, int64_t now_us, svbd_hmd_pose *out)
     out->omega_world = svb_quat_rotate(p.q, p.omega);
     if (out->fresh) {
         t->last_pose_id = p.pose_id;
+        /* Network and clock-sync jitter move each sample's age by a few ms;
+         * SteamVR extrapolates over it, so a jittery age is a jittery pose.
+         * The mean age is what the prediction needs. */
+        const int64_t age = out->age_us < 0 ? 0 : out->age_us;
+        t->age_smooth_us =
+            t->age_smooth_us < 0 ? age : t->age_smooth_us + (age - t->age_smooth_us) / 32;
     }
+    out->age_smooth_us = t->age_smooth_us < 0 ? 0 : t->age_smooth_us;
 }
 
 void svbd_tracking_reported(svbd_tracking *t, const svbd_hmd_pose *p, bool with_velocity)
