@@ -21,13 +21,21 @@ The reader averages the central half of each cell, so blur at the cell edges doe
 The C code is in [`core/src/pose_mark.c`](../core/src/pose_mark.c); the client reimplements
 the reader in a shader.
 
+## Alternating with the inverse
+
+Since 0.2.1 the driver draws the mark inverted (black and white swapped) on every other frame
+(`mark_alternate`, default on). The mark's macroblocks then change on every frame, so the
+encoder cannot leave a stale mark when the rest of the image barely moves (slow head turns),
+which showed up as reprojection jitter. Readers accept both: the calibration cells read
+`0 1 0 1 1 0 1 0` for an inverted mark, and every bit is complemented.
+
 ## Where it goes, and the strip option
 
 The mark sits at stream (0, 0), the top-left corner of the left eye: with a Cardboard-style
 lens that corner is at the edge of the view. moonlightVRmod reads it and covers it before the
 lens correction, but the pixels under it are still lost, and the client has to hide it.
 
-With `mark_strip = true` in the bridge's `[render]` section (or `"mark_strip": true` in the
+Default since 0.2.1. With `mark_strip = true` in the bridge's `[render]` section (or `"mark_strip": true` in the
 driver settings), the driver keeps the top `4 * cell` rows of the stream (64 with 16 px cells)
 for the mark: both eyes render and show below that strip, the strip is black except for the
 mark, and nothing of the image is covered. The cost is those rows of vertical resolution

@@ -61,6 +61,7 @@ typedef struct svbd_settings {
     bool pose_mark;      /* stamp the pose ID in the top-left corner of the stream */
     uint32_t mark_cell_px;
     bool mark_strip;           /* keep the top rows for the mark; eyes start below them */
+    bool mark_alternate;       /* invert the mark every other frame (encoder never skips it) */
     bool steamvr_prediction;   /* report velocity and sample age so SteamVR predicts */
     float vsync_to_photons_ms; /* Prop_SecondsFromVsyncToPhotons: SteamVR predicts this far */
     int32_t stale_ms;          /* older poses mark the HMD as "running out of range" */
@@ -105,7 +106,8 @@ typedef struct svbd_hmd_pose {
     svb_vec3 omega_head;  /* rad/s, head frame */
     svb_vec3 omega_world; /* rad/s, world frame (what DriverPose_t wants) */
     int64_t sample_time_us;
-    int64_t age_us; /* now - sample time */
+    int64_t age_us;        /* now - sample time */
+    int64_t age_smooth_us; /* age averaged over the last ~32 samples (poseTimeOffset) */
 } svbd_hmd_pose;
 
 /* How a rendered rotation relates to a reported pose. */
@@ -115,6 +117,7 @@ typedef struct svbd_pose_match {
     float prediction_s;  /* how far SteamVR extrapolated with the velocity */
     float residual_rad;  /* what the extrapolation does not explain */
     bool local_velocity; /* matched with the velocity read as head-frame */
+    bool nearest;        /* no extrapolation explains it: the closest reported pose */
 } svbd_pose_match;
 
 typedef struct svbd_tracking svbd_tracking;
@@ -132,7 +135,10 @@ void svbd_tracking_reported(svbd_tracking *t, const svbd_hmd_pose *p, bool with_
 /* The reported pose this rendered rotation (the mHmdPose SteamVR passes with
  * each layer) comes from. SteamVR renders a rotation predicted from a
  * reported pose with its velocity; this finds the pose whose extrapolation
- * gives the rendered rotation and the rest as a delta. */
+ * gives the rendered rotation and the rest as a delta. When no extrapolation
+ * explains it (SteamVR predicts in its own way), it falls back to the
+ * closest recent pose (nearest): the delta is still exact, so the phone's
+ * reprojection is too. False only with no pose within SVBD_NEAREST_MAX_RAD. */
 bool svbd_tracking_match(const svbd_tracking *t, svb_quat rendered, svbd_pose_match *out);
 
 /* The shared block, or NULL while the bridge is not running. */

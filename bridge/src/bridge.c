@@ -268,7 +268,7 @@ static void send_render_info(svb_bridge *b, const svb_client *c, const svb_rende
         (uint16_t)r->eye_height,
         (uint16_t)r->image_top,
         (uint16_t)r->mark_cell_px,
-        SVB_RENDER_INFO_FRAME_POSES,
+        SVB_RENDER_INFO_FRAME_POSES | r->flags,
         r->fov.tan_outer,
         r->fov.tan_inner,
         r->fov.tan_up,
@@ -299,7 +299,7 @@ static void send_frame_pose(svb_bridge *b, const svb_client *c, const svb_frame_
 
 static bool same_render(const svb_render_info *a, const svb_render_info *b)
 {
-    return a->eye_width == b->eye_width && a->eye_height == b->eye_height &&
+    return a->flags == b->flags && a->eye_width == b->eye_width && a->eye_height == b->eye_height &&
            a->image_top == b->image_top && a->mark_cell_px == b->mark_cell_px &&
            a->fov.tan_outer == b->fov.tan_outer && a->fov.tan_inner == b->fov.tan_inner &&
            a->fov.tan_up == b->fov.tan_up && a->fov.tan_down == b->fov.tan_down;

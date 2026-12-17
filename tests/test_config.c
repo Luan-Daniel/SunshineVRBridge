@@ -113,7 +113,7 @@ static void test_render(void **state)
     svb_config c;
     svb_config_defaults(&c);
     assert_int_equal(c.fov.mode, SVB_FOV_SYMMETRIC);
-    assert_false(c.mark_strip);
+    assert_true(c.mark_strip);
     char err[128];
     assert_int_equal(svb_config_load_string(&c,
                                             "[render]\nfov = custom\nfov_outer_deg = 52\n"

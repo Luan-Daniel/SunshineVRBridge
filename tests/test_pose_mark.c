@@ -30,6 +30,13 @@ static void test_roundtrip(void **state)
         assert_int_equal(svb_mark_decode_gray(g_img, W, CELL, &r), SVB_OK);
         assert_int_equal(r.pose_id, ids[i]);
         assert_int_equal(r.contrast, 255);
+        assert_false(r.inverted);
+        /* The driver alternates the mark with its inverse every frame. */
+        assert_int_equal(svb_mark_render_gray(ids[i], g_img, W, CELL, 255, 0), SVB_OK);
+        assert_int_equal(svb_mark_decode_gray(g_img, W, CELL, &r), SVB_OK);
+        assert_int_equal(r.pose_id, ids[i]);
+        assert_int_equal(r.contrast, 255);
+        assert_true(r.inverted);
     }
 }
 
@@ -95,9 +102,12 @@ static void test_detects_corruption(void **state)
     memset(g_img, 90, sizeof g_img);
     assert_int_equal(svb_mark_decode_gray(g_img, W, CELL, &r), SVB_ERR_PROTOCOL);
 
-    /* Inverted image: calibration pattern does not match. */
+    /* Calibration cells that are neither the pattern nor its inverse. */
     memset(g_img, 0, sizeof g_img);
-    svb_mark_render_gray(1234, g_img, W, CELL, 255, 0);
+    svb_mark_render_gray(1234, g_img, W, CELL, 0, 255);
+    for (int y = 0; y < CELL; y++) {
+        memset(g_img + (size_t)y * W, 255, (size_t)CELL * 2); /* cells 0, 1: 1 1 */
+    }
     assert_int_equal(svb_mark_decode_gray(g_img, W, CELL, &r), SVB_ERR_PROTOCOL);
 }
 

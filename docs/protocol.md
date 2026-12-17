@@ -136,7 +136,7 @@ the pose source, again every 500 ms and at once when it changes; only while the 
 | eye_height | u16 | height of one eye's image |
 | image_top | u16 | rows above the eye images (pose mark strip), 0 = none |
 | mark_cell_px | u16 | pose mark cell size in stream pixels, 0 = no mark |
-| flags | u32 | bit 0: FRAME_POSE packets follow for every frame |
+| flags | u32 | bit 0: FRAME_POSE packets follow for every frame; bit 1: the pose mark carries the frame index (low 32 bits of FRAME_POSE `frame_index`) instead of the pose ID |
 | tan_outer | f32 | left eye: tangent of the half angle to the outer edge |
 | tan_inner | f32 | left eye: towards the nose |
 | tan_up | f32 | up |
@@ -162,6 +162,11 @@ reaches the phone. 36-byte body:
 | frame_index | u64 | driver frame counter |
 | delta_x, delta_y, delta_z, delta_w | f32 | rotation from the pose to the frame |
 | prediction_s | f32 | how far SteamVR predicted past the sample, seconds (information) |
+
+With RENDER_INFO flag bit 1 (driver `steamvr_prediction` on, where several frames share a pose
+ID with different deltas) the mark carries the frame index: look the frame up by `frame_index`
+and take `pose_id` and `delta` from its FRAME_POSE; a frame with no FRAME_POSE was not matched
+and gets no correction.
 
 `rendered = head(pose_id) * delta`, where `head(pose_id)` is the head rotation the bridge made
 from that sample (after mount and recenter) and `delta` is in the head frame, OpenVR axes

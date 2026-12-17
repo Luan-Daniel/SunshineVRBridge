@@ -53,8 +53,9 @@ override in `steamvr.vrsettings`):
 | `direct_mode` | true | draw the frames ourselves (Windows); false = SteamVR's own window (extended mode) |
 | `pose_mark` | true | stamp the pose ID in the top-left corner of the stream |
 | `mark_cell_px` | 16 | pose mark cell size (12 x 4 cells) |
+| `mark_alternate` | true | draw the mark inverted on every other frame, so the encoder never repeats a stale mark |
 | `mark_strip` | false | keep the top rows for the mark, eyes below ([pose-mark.md](pose-mark.md)); the bridge's `[render] mark_strip` wins |
-| `steamvr_prediction` | true | report the angular velocity and the sample's age so SteamVR predicts (below); false = zero velocity |
+| `steamvr_prediction` | false | report the angular velocity and the sample's mean age so SteamVR predicts (below); false = zero velocity, the phone's reprojection corrects the latency |
 | `vsync_to_photons_ms` | 11 | `Prop_SecondsFromVsyncToPhotons`: how far past vsync SteamVR predicts |
 | `stale_ms` | 100 | poses older than this report "out of range" |
 
@@ -64,18 +65,26 @@ connect the phone before SteamVR.
 
 ## Prediction and the pose of each frame
 
-There is no pose prediction of our own: SteamVR predicts, and the phone corrects what is left.
+Decision (Gil, 2026-12-17): prediction and reprojection (timewarp) are done on the phone, in
+moonlightVRmod, both on by default there. The driver does not predict, and by default SteamVR
+does not either (`steamvr_prediction` false since 0.2.1): the phone's reprojection corrects the whole latency,
+and Gil's test (2026-12-17) showed SteamVR's prediction adding visible jitter in slow turns,
+with or without reprojection, while prediction off + reprojection was smooth. With
+`steamvr_prediction` true:
 
 1. A pose thread polls the shared memory every millisecond and sends each new sample to
-   SteamVR with its angular velocity (world frame) and `poseTimeOffset` = the sample's age
-   (negative, from the phone's sensor timestamp through the clock sync; at most 100 ms).
+   SteamVR with its angular velocity (world frame) and `poseTimeOffset` = the mean sample age
+   (negative, from the phone's sensor timestamp through the clock sync, averaged over ~32
+   samples so network jitter does not move the pose; at most 100 ms).
    SteamVR extrapolates it to the frame's photon time (vsync + `vsync_to_photons_ms`).
 2. The driver remembers the last 256 reported poses with their velocities.
 3. Each layer comes back with the rotation SteamVR rendered it with (`mHmdPose`). `Present`
    finds the reported pose whose extrapolation gives that rotation (residual under 0.003 rad,
    newest first) and the delta between the two (`svbd_tracking_match`). Both readings of the
    velocity (world or head frame) are tried; the 10 s stats line in `vrserver.txt` says which
-   one vrserver uses.
+   one vrserver uses. If no extrapolation explains it (SteamVR's own filtering), the closest
+   recent pose (within 0.5 rad) is used: the delta is exact either way, only larger. The stats
+   line counts those as "closest pose".
 4. The pose ID goes into the frame's pose mark, and the pose ID with the delta goes to the
    bridge (shared memory `sunshineVRbridge-frame-v1`), which sends it to the phone as
    FRAME_POSE ([protocol.md](protocol.md)). The phone reprojects from the exact rendered

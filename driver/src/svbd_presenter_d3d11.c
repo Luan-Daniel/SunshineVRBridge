@@ -888,8 +888,11 @@ static bool draw_eye(svbd_presenter *p, const layer *l, int eye, bool opaque)
 static void draw_mark(svbd_presenter *p, uint64_t pose_id)
 {
     const int cell = (int)(p->mark_w / SVB_MARK_COLS);
-    if (svb_mark_render_gray((uint32_t)pose_id, p->mark_gray, p->mark_w, cell, 0u, 255u) !=
-        SVB_OK) {
+    /* Inverted on odd frames: the mark's macroblocks change every frame, so
+     * the encoder can never skip them and leave a stale pose ID. */
+    const bool invert = p->s.mark_alternate && (p->frames & 1u) != 0;
+    if (svb_mark_render_gray((uint32_t)pose_id, p->mark_gray, p->mark_w, cell, invert ? 255u : 0u,
+                             invert ? 0u : 255u) != SVB_OK) {
         return;
     }
     const size_t n = (size_t)p->mark_w * p->mark_h;

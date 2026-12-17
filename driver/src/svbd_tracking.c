@@ -18,6 +18,9 @@ enum {
 /* Longest prediction accepted: SteamVR predicts to the photons of the next
  * frame, a few tens of milliseconds. */
 #define MATCH_MAX_PREDICTION_S 0.2f
+/* Fallback: closest of the last NEAREST_POSES reported poses, within this. */
+#define NEAREST_MAX_RAD 0.5f
+enum { NEAREST_POSES = 64 };
 
 typedef struct reported {
     uint64_t pose_id;
@@ -32,6 +35,7 @@ struct svbd_tracking {
     bool open;
     int64_t next_open_us;
     uint64_t last_pose_id;
+    int64_t age_smooth_us; /* < 0 until the first sample */
     reported history[HISTORY];
     unsigned history_next;
     unsigned history_count;
@@ -42,6 +46,7 @@ svbd_tracking *svbd_tracking_create(const svbd_settings *s)
     svbd_tracking *t = calloc(1, sizeof *t);
     if (t) {
         t->s = *s;
+        t->age_smooth_us = -1;
     }
     return t;
 }
@@ -115,7 +120,14 @@ void svbd_tracking_poll(svbd_tracking *t, int64_t now_us, svbd_hmd_pose *out)
     out->omega_world = svb_quat_rotate(p.q, p.omega);
     if (out->fresh) {
         t->last_pose_id = p.pose_id;
+        /* Network and clock-sync jitter move each sample's age by a few ms;
+         * SteamVR extrapolates over it, so a jittery age is a jittery pose.
+         * The mean age is what the prediction needs. */
+        const int64_t age = out->age_us < 0 ? 0 : out->age_us;
+        t->age_smooth_us =
+            t->age_smooth_us < 0 ? age : t->age_smooth_us + (age - t->age_smooth_us) / 32;
     }
+    out->age_smooth_us = t->age_smooth_us < 0 ? 0 : t->age_smooth_us;
 }
 
 void svbd_tracking_reported(svbd_tracking *t, const svbd_hmd_pose *p, bool with_velocity)
@@ -186,6 +198,25 @@ bool svbd_tracking_match(const svbd_tracking *t, svb_quat rendered, svbd_pose_ma
             if (r < 1e-4f) {
                 break; /* exact: no older pose can do better */
             }
+        }
+    }
+    if (found) {
+        return true;
+    }
+    /* Any reported pose works as the reference as long as the delta is
+     * exact: take the closest recent one, so the delta stays small. */
+    float nearest = NEAREST_MAX_RAD;
+    const unsigned n = t->history_count < NEAREST_POSES ? t->history_count : NEAREST_POSES;
+    for (unsigned i = 0; i < n; i++) {
+        const reported *h = &t->history[(t->history_next + HISTORY - 1u - i) % HISTORY];
+        const float a = svb_quat_angle_between(h->q, rendered);
+        if (a < nearest) {
+            nearest = a;
+            found = true;
+            out->pose_id = h->pose_id;
+            out->delta = svb_quat_normalize(svb_quat_mul(svb_quat_conj(h->q), rendered));
+            out->residual_rad = a;
+            out->nearest = true;
         }
     }
     return found;

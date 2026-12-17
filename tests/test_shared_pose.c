@@ -3,6 +3,7 @@
 
 #include "svb/atomics.h"
 #include "svb/clock.h"
+#include "svb/pose_protocol.h"
 #include "svb/shared_frame.h"
 #include "svb/shared_pose.h"
 #include "test_util.h"
@@ -111,11 +112,13 @@ static void test_frame_channel(void **state)
     assert_true(svb_frame_valid(&g_frames));
     svb_render_info ri;
     assert_false(svb_frame_read_render(&g_frames, &ri));
-    const svb_render_info w = {1200, 1016, 64, 16, {1.0f, 0.9f, 1.1f, 1.2f}};
+    const svb_render_info w = {SVB_RENDER_INFO_MARK_FRAME_INDEX, 1200, 1016, 64, 16,
+                               {1.0f, 0.9f, 1.1f, 1.2f}};
     svb_frame_write_render(&g_frames, &w);
     assert_true(svb_frame_read_render(&g_frames, &ri));
     assert_int_equal(ri.eye_height, 1016);
     assert_int_equal(ri.image_top, 64);
+    assert_int_equal(ri.flags, SVB_RENDER_INFO_MARK_FRAME_INDEX);
     assert_true(ri.fov.tan_up == 1.1f);
 
     uint64_t cursor = 0;

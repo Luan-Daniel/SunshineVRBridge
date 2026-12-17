@@ -187,11 +187,19 @@ static void test_tracking(void **state)
         assert_int_equal(p.pose_id, id);
         assert_int_equal(p.age_us, 2000);
         assert_int_equal(p.sample_time_us, now - 2000);
+        assert_int_equal(p.age_smooth_us, 2000);
         svbd_tracking_reported(t, &p, false);
         svbd_tracking_reported(t, &p, false); /* keep-alive repeat: stored once */
     }
     svbd_tracking_poll(t, now, &p);
     assert_false(p.fresh); /* same pose again */
+
+    /* One late sample barely moves the mean age. */
+    const svb_pose_state late = pose(11, now - 34000, 1.1f);
+    svb_shared_write_pose(bridge.block, &late);
+    svbd_tracking_poll(t, now, &p);
+    assert_int_equal(p.age_us, 34000);
+    assert_int_equal(p.age_smooth_us, 3000);
 
     /* Zero velocity: the compositor hands back the rotations we reported. */
     for (uint64_t id = 1; id <= 10; id++) {
@@ -201,7 +209,7 @@ static void test_tracking(void **state)
         assert_int_equal(m.pose_id, id);
         assert_true(svb_quat_angle_between(m.delta, SVB_QUAT_IDENTITY) < 1e-3f);
     }
-    const svb_quat other = svb_quat_from_axis_angle((svb_vec3){1, 0, 0}, 0.3f);
+    const svb_quat other = svb_quat_from_axis_angle((svb_vec3){1, 0, 0}, 1.2f);
     svbd_pose_match none;
     assert_false(svbd_tracking_match(t, other, &none));
     assert_int_equal(none.pose_id, 0);
@@ -270,9 +278,18 @@ static void test_match_with_velocity(void **state)
     assert_true(svbd_tracking_match(t, rendered_local, &m));
     assert_true(svb_quat_angle_between(rendered_local, rendered) < 1e-4f); /* same thing */
 
-    /* A rotation no velocity explains does not match. */
+    assert_false(m.nearest);
+
+    /* A rotation no velocity explains falls back to the closest pose, with
+     * an exact delta. */
     const svb_quat off = svb_quat_mul(svb_quat_from_axis_angle((svb_vec3){0, 0, 1}, 0.05f), q3);
-    assert_false(svbd_tracking_match(t, off, &m));
+    assert_true(svbd_tracking_match(t, off, &m));
+    assert_true(m.nearest);
+    assert_int_equal(m.pose_id, 3);
+    assert_true(svb_quat_angle_between(svb_quat_mul(q3, m.delta), off) < 1e-4f);
+    /* Nothing reported near it: no match. */
+    const svb_quat far = svb_quat_from_axis_angle((svb_vec3){0, 0, 1}, 1.5f);
+    assert_false(svbd_tracking_match(t, far, &m));
     svbd_tracking_destroy(t);
     svb_shm_close(&bridge);
 }

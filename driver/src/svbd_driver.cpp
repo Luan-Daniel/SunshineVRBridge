@@ -20,6 +20,7 @@
 #endif
 
 #include "svb/clock.h"
+#include "svb/pose_protocol.h"
 #include "svb/shared_frame.h"
 #include "svb/shared_pose.h"
 #include "svbd.h"
@@ -99,6 +100,7 @@ void read_settings(svbd_settings &s)
         s.mark_cell_px = static_cast<uint32_t>(cell);
     }
     s.mark_strip = get_b("mark_strip", s.mark_strip);
+    s.mark_alternate = get_b("mark_alternate", s.mark_alternate);
     s.steamvr_prediction = get_b("steamvr_prediction", s.steamvr_prediction);
     const float photons = get_f("vsync_to_photons_ms", s.vsync_to_photons_ms);
     if (photons >= 0.0f && photons <= 200.0f) {
@@ -132,7 +134,8 @@ vr::DriverPose_t make_pose(const svbd_hmd_pose &p, const svbd_settings &s)
         pose.vecAngularVelocity[0] = p.omega_world.x;
         pose.vecAngularVelocity[1] = p.omega_world.y;
         pose.vecAngularVelocity[2] = p.omega_world.z;
-        double offset = -static_cast<double>(p.age_us) * 1e-6; // sample time, relative to now
+        // Mean sample age, not this sample's: its jitter would become pose jitter.
+        double offset = -static_cast<double>(p.age_smooth_us) * 1e-6;
         if (offset > 0.0) {
             offset = 0.0;
         } else if (offset < -0.1) {
@@ -394,6 +397,9 @@ class Hmd final : public vr::ITrackedDeviceServerDriver,
             if (m.local_velocity) {
                 matched_local_++;
             }
+            if (m.nearest) {
+                matched_nearest_++;
+            }
             prediction_us_sum_ += static_cast<uint64_t>(m.prediction_s * 1e6f);
         }
         if (frame_shm_.block) {
@@ -401,7 +407,10 @@ class Hmd final : public vr::ITrackedDeviceServerDriver,
                                        found, m.delta,   m.prediction_s};
             svb_frame_write(frame_shm_.block, &f);
         }
-        svbd_presenter_present(presenter_, sync, m.pose_id);
+        // With SteamVR's prediction several frames share a pose ID, each with
+        // its own delta: the mark then carries the frame index, unique per
+        // frame, and FRAME_POSE maps it to the pose and delta.
+        svbd_presenter_present(presenter_, sync, settings_.steamvr_prediction ? frame : m.pose_id);
         MaybeLogStats();
     }
 
@@ -476,7 +485,9 @@ class Hmd final : public vr::ITrackedDeviceServerDriver,
         if (cell && win_w && win_w != stream_w) {
             cell = (cell * stream_w + win_w / 2u) / win_w;
         }
-        const svb_render_info r = {v.width, v.height, v.y, cell, settings_.fov};
+        const uint32_t flags =
+            settings_.steamvr_prediction ? uint32_t{SVB_RENDER_INFO_MARK_FRAME_INDEX} : 0u;
+        const svb_render_info r = {flags, v.width, v.height, v.y, cell, settings_.fov};
         svb_frame_write_render(frame_shm_.block, &r);
     }
 
@@ -484,19 +495,24 @@ class Hmd final : public vr::ITrackedDeviceServerDriver,
     {
         const uint64_t frames = frames_.load();
         const uint64_t matched = matched_.load();
+        const uint64_t nearest = matched_nearest_.load();
+        const uint64_t extrapolated = matched - nearest;
         char pres[512] = "";
         if (presenter_) {
             svbd_presenter_stats(presenter_, pres, sizeof pres);
         }
         std::snprintf(buf, cap,
-                      "pose matched %llu of %llu frames (velocity read as head frame: %llu), "
-                      "mean SteamVR prediction %.1f ms; %s",
+                      "pose matched %llu of %llu frames (extrapolation explained %llu, velocity "
+                      "read as head frame %llu; closest pose %llu), mean SteamVR prediction "
+                      "%.1f ms; %s",
                       static_cast<unsigned long long>(matched),
                       static_cast<unsigned long long>(frames),
+                      static_cast<unsigned long long>(extrapolated),
                       static_cast<unsigned long long>(matched_local_.load()),
-                      matched ? static_cast<double>(prediction_us_sum_.load()) / 1000.0 /
-                                    static_cast<double>(matched)
-                              : 0.0,
+                      static_cast<unsigned long long>(nearest),
+                      extrapolated ? static_cast<double>(prediction_us_sum_.load()) / 1000.0 /
+                                         static_cast<double>(extrapolated)
+                                   : 0.0,
                       pres);
     }
 
@@ -540,6 +556,7 @@ class Hmd final : public vr::ITrackedDeviceServerDriver,
     std::atomic<uint64_t> frames_{0};
     std::atomic<uint64_t> matched_{0};
     std::atomic<uint64_t> matched_local_{0};
+    std::atomic<uint64_t> matched_nearest_{0};
     std::atomic<uint64_t> prediction_us_sum_{0};
     int64_t next_stats_us_ = 0; // Present thread only
     svb_frame_shm frame_shm_ = {};
