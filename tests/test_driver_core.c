@@ -86,6 +86,15 @@ static void test_display_info_overrides(void **state)
     float l, r, t, b;
     svbd_projection_raw(&s, 0, &l, &r, &t, &b);
     assert_float_equal(b, 1.2f, 1e-4f);
+
+    /* [display] options from the bridge replace the driver's own. */
+    assert_string_equal(s.display_target, "auto");
+    assert_true(s.extend_desktop);
+    assert_false(svbd_settings_apply_display_options(&s, &block)); /* older bridge */
+    svb_shared_write_display_options(&block, "secondary", false);
+    assert_true(svbd_settings_apply_display_options(&s, &block));
+    assert_string_equal(s.display_target, "secondary");
+    assert_false(s.extend_desktop);
 }
 
 static svb_pose_state pose(uint64_t id, int64_t t_us, float yaw)

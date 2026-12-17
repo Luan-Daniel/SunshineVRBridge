@@ -143,7 +143,9 @@ svb_status svb_bridge_init(svb_bridge *b, const svb_config *cfg, volatile sig_at
             return st;
         }
         b->shm_open = true;
-        SVB_INFO("shared memory %s ready for the driver", SVB_SHM_NAME);
+        svb_shared_write_display_options(b->shm.block, cfg->display_target, cfg->display_extend);
+        SVB_INFO("shared memory %s ready for the driver (display target %s, extend %s)",
+                 SVB_SHM_NAME, cfg->display_target, cfg->display_extend ? "on" : "off");
     }
 
     svb_orientation_init(&b->orient, cfg->world, cfg->mount);

@@ -40,7 +40,35 @@ try {
         $bytes = [IO.File]::ReadAllBytes($f)
         Assert (-not ($bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB)) "$(Split-Path -Leaf $f): no BOM"
         Assert (Test-HostApp $f) "$(Split-Path -Leaf $f): Test-HostApp"
+        Assert ($vr[0].'virtual-display' -eq $true -and $vr[0].'virtual-screen' -eq $true -and
+            $vr[0].'virtual-display-layout' -eq 'extended') "$(Split-Path -Leaf $f): asks for the host's virtual display"
     }
+
+    # A real monitor as target: the app stops asking for the virtual display.
+    Set-HostApp $apo $dir $false
+    $vr = @(([IO.File]::ReadAllText($apo) | ConvertFrom-Json).apps | Where-Object { $_.name -eq $AppName })
+    Assert ($vr[0].'virtual-display' -eq $false -and $vr[0].'virtual-screen' -eq $false -and
+        -not $vr[0].PSObject.Properties['virtual-display-layout']) 'apollo: virtual display off for a real monitor'
+    Set-HostApp $apo $dir $true
+
+    # [display] target in the ini.
+    Assert (Test-WantsVirtualDisplay 'auto') 'auto wants the virtual display'
+    Assert (Test-WantsVirtualDisplay 'Virtual') 'virtual wants the virtual display'
+    Assert (-not (Test-WantsVirtualDisplay 'secondary')) 'secondary does not'
+    $ini = Join-Path $dir 'a.ini'
+    Write-Utf8File $ini "[log]`nlevel = info`n"
+    Set-IniDisplayTarget $ini 'secondary'
+    $DataDir = $dir
+    Copy-Item $ini (Join-Path $dir 'sunshinevrbridge.ini')
+    $Display = ''
+    Assert ((Get-DisplayTarget) -eq 'secondary') 'ini without [display]: section added'
+    Set-IniDisplayTarget (Join-Path $dir 'sunshinevrbridge.ini') '\\.\DISPLAY2'
+    Assert ((Get-DisplayTarget) -eq '\\.\DISPLAY2') 'ini with [display]: target replaced'
+    Assert (([regex]::Matches([IO.File]::ReadAllText((Join-Path $dir 'sunshinevrbridge.ini')), '(?m)^target')).Count -eq 1) 'one target line'
+    Copy-Item (Join-Path $PSScriptRoot '..\..\config\sunshinevrbridge.ini') (Join-Path $dir 'sunshinevrbridge.ini') -Force
+    Assert ((Get-DisplayTarget) -eq 'auto') 'shipped ini: auto'
+    Set-IniDisplayTarget (Join-Path $dir 'sunshinevrbridge.ini') 'primary'
+    Assert ((Get-DisplayTarget) -eq 'primary') 'shipped ini: target replaced'
     $j = [IO.File]::ReadAllText($sun) | ConvertFrom-Json
     Assert ($j.env.PATH -eq '$(PATH)') 'sunshine: env kept'
     Assert (-not ($j.apps | Where-Object { $_.name -eq $AppName }).PSObject.Properties['uuid']) 'sunshine: no uuid added'

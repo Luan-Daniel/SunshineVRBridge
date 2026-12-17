@@ -34,6 +34,11 @@ enum {
     SVB_SHM_RING = 64, /* entries; 64 poses = 64 ms at 1 kHz */
 };
 
+enum svb_display_opt_flags {
+    SVB_DISPLAY_OPT_SET = 1u << 0,    /* display_target and the flags below are valid */
+    SVB_DISPLAY_OPT_EXTEND = 1u << 1, /* switch Windows from "Duplicate" to "Extend" if needed */
+};
+
 enum svb_pose_flags {
     SVB_POSE_SYNCED = 1u << 0, /* sample time from the client clock sync */
 };
@@ -69,7 +74,11 @@ typedef struct svb_shared_block {
     uint32_t source_active; /* 1 while a pose source is connected */
     uint32_t reserved0;
     svb_shared_display display;
-    uint32_t reserved[39]; /* pads the ring to offset 256 */
+    /* Display choice from the bridge's ini ([display]), written once at start.
+     * All zero from an older bridge: the driver keeps its own settings. */
+    char display_target[32]; /* svb_display_target_parse text, NUL terminated */
+    uint32_t display_flags;  /* SVB_DISPLAY_OPT_* */
+    uint32_t reserved[30];   /* pads the ring to offset 256 */
     svb_shared_pose_entry ring[SVB_SHM_RING];
 } svb_shared_block;
 
@@ -128,6 +137,12 @@ typedef struct svb_display_state {
 void svb_shared_write_display(svb_shared_block *b, const svb_display_state *d);
 /* False if the client never sent display info or the read kept racing. */
 bool svb_shared_read_display(const svb_shared_block *b, svb_display_state *out);
+
+/* Display options ([display] in the bridge ini). target is copied, cut to 31 chars. */
+void svb_shared_write_display_options(svb_shared_block *b, const char *target, bool extend);
+/* False if the bridge did not set them (older bridge). target_cap >= 32. */
+bool svb_shared_read_display_options(const svb_shared_block *b, char *target, size_t target_cap,
+                                     bool *extend);
 
 /* True if the block has the expected magic, version and size. */
 bool svb_shared_valid(const svb_shared_block *b);

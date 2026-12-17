@@ -33,6 +33,10 @@ typedef struct svb_config {
     /* [shared_memory] */
     bool shm_enabled;
 
+    /* [display]: passed to the driver through the shared memory */
+    char display_target[32]; /* svb_display_target_parse text */
+    bool display_extend;     /* switch Windows from "Duplicate" to "Extend" if needed */
+
     /* [opentrack] */
     bool opentrack_enabled;
     char opentrack_host[SVB_CFG_STR_MAX];

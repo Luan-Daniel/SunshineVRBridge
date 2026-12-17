@@ -20,7 +20,11 @@
       4. adds a firewall rule for UDP 6970 from the local network (-SkipFirewall)
       5. adds the "VR (SteamVR)" app to every Sunshine-family host it finds and restarts its
          service (-SkipHostApp; -HostConfigDir for a host installed elsewhere)
-      6. optionally: -ForceDriver makes SteamVR use our driver even when another headset
+      6. -Display picks the monitor SteamVR is shown on and streamed from ([display] target
+         in the ini; default auto = the host's virtual display). For auto/virtual the app asks
+         Apollo, Vibepollo and Vibeshine for their virtual display ("Always use Virtual
+         Display"), so nothing has to be turned on by hand.
+      7. optionally: -ForceDriver makes SteamVR use our driver even when another headset
          driver is installed; -ConfigureVRto3D turns on VRto3D's OpenTrack input (M1 path)
 
 .EXAMPLE
@@ -43,6 +47,8 @@ param(
     [switch]$NoServiceRestart,
     [switch]$ForceDriver,
     [switch]$ConfigureVRto3D,
+    # auto, virtual, primary, secondary, a monitor number or name. Empty: keep the ini's.
+    [string]$Display = '',
     [int]$Port = 6970
 )
 
@@ -195,7 +201,38 @@ function Get-HostName([string]$AppsJson) {
     return Split-Path -Leaf (Split-Path -Parent (Split-Path -Parent $AppsJson))
 }
 
-function New-AppEntry([string]$Dir, [bool]$WithUuid) {
+# [display] target of the installed ini (or of -Display when given).
+function Get-DisplayTarget {
+    if ($Display) { return $Display }
+    $ini = Join-Path $DataDir 'sunshinevrbridge.ini'
+    if (Test-Path $ini) {
+        $m = [regex]::Match([IO.File]::ReadAllText($ini), '(?ms)^\[display\][^\[]*?^target\s*=\s*([^\r\n;]*)')
+        if ($m.Success -and $m.Groups[1].Value.Trim()) { return $m.Groups[1].Value.Trim() }
+    }
+    return 'auto'
+}
+
+# True when the VR app should run on the host's own virtual display.
+function Test-WantsVirtualDisplay([string]$Target) {
+    return @('', 'auto', 'virtual') -contains $Target.Trim().ToLowerInvariant()
+}
+
+# Writes [display] target into the ini, adding the section to an ini from an older version.
+function Set-IniDisplayTarget([string]$Ini, [string]$Target) {
+    $text = [IO.File]::ReadAllText($Ini)
+    if ($text -match '(?m)^\[display\]') {
+        if ($text -match '(?ms)^\[display\][^\[]*?^target\s*=') {
+            $text = [regex]::Replace($text, '(?ms)(^\[display\][^\[]*?^target\s*=)[^\r\n]*', "`$1 $Target")
+        } else {
+            $text = [regex]::Replace($text, '(?m)^\[display\]\s*$', "[display]`r`ntarget = $Target")
+        }
+    } else {
+        $text = $text.TrimEnd() + "`r`n`r`n[display]`r`ntarget = $Target`r`nextend = true`r`n"
+    }
+    Write-Utf8File $Ini $text
+}
+
+function New-AppEntry([string]$Dir, [bool]$WithUuid, [bool]$VirtualDisplay = $true) {
     $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $script = Join-Path $Dir 'scripts\vr-session.ps1'
     $base = "`"$ps`" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$script`""
@@ -204,6 +241,13 @@ function New-AppEntry([string]$Dir, [bool]$WithUuid) {
         'detached' = @("$base start")
         'prep-cmd' = @([ordered]@{ 'do' = ''; 'undo' = "$base stop"; 'elevated' = $false })
     }
+    # The host's own virtual display, at the phone's resolution, without a client that asks
+    # for it (Moonlight does not): Apollo "Always use Virtual Display" (virtual-display),
+    # Vibeshine/Vibepollo "virtual-screen", next to the real screens (extended). Sunshine and
+    # forks without one ignore these keys.
+    $app['virtual-display'] = $VirtualDisplay
+    $app['virtual-screen'] = $VirtualDisplay
+    if ($VirtualDisplay) { $app['virtual-display-layout'] = 'extended' }
     # Apollo and its forks identify apps by uuid.
     if ($WithUuid) { $app['uuid'] = ([guid]::NewGuid().ToString().ToUpper()) }
     return New-Object PSObject -Property $app
@@ -225,12 +269,12 @@ function Restart-HostService([string]$HostName) {
     }
 }
 
-function Set-HostApp([string]$AppsJson, [string]$Dir) {
+function Set-HostApp([string]$AppsJson, [string]$Dir, [bool]$VirtualDisplay = $true) {
     $json = Read-Json $AppsJson
     if (-not $json.PSObject.Properties['apps']) { Set-JsonProperty $json 'apps' @() }
     $apps = @($json.apps | Where-Object { $_ -ne $null })
     $withUuid = [bool]($apps | Where-Object { $_.PSObject.Properties['uuid'] })
-    $entry = New-AppEntry $Dir $withUuid
+    $entry = New-AppEntry $Dir $withUuid $VirtualDisplay
     $index = -1
     for ($i = 0; $i -lt $apps.Count; $i++) { if ($apps[$i].name -eq $AppName) { $index = $i } }
     if ($index -ge 0) {
@@ -238,6 +282,9 @@ function Set-HostApp([string]$AppsJson, [string]$Dir) {
         foreach ($p in $entry.PSObject.Properties) {
             if ($p.Name -eq 'uuid' -and $apps[$index].PSObject.Properties['uuid']) { continue }
             Set-JsonProperty $apps[$index] $p.Name $p.Value
+        }
+        if (-not $VirtualDisplay -and $apps[$index].PSObject.Properties['virtual-display-layout']) {
+            $apps[$index].PSObject.Properties.Remove('virtual-display-layout')
         }
     } else {
         $apps += $entry
@@ -325,6 +372,10 @@ function Install-Files {
         Write-Utf8File $ini $text
         Write-Ok "created $ini (log: $log)"
     }
+    if ($Display) {
+        Set-IniDisplayTarget $ini $Display
+        Write-Ok "[display] target = $Display"
+    }
 }
 
 function Install-Driver {
@@ -408,9 +459,16 @@ function Install-HostApps {
             'pass -HostConfigDir <its config folder>, or add the app by hand (-PrintAppJson).')
         return
     }
+    $target = Get-DisplayTarget
+    $virtual = Test-WantsVirtualDisplay $target
+    if ($virtual) {
+        Write-Info "display target '$target': the app uses the host's virtual display (Apollo-family hosts)"
+    } else {
+        Write-Info "display target '$target': the app does not ask for a virtual display; make the host capture that monitor"
+    }
     foreach ($c in $configs) {
         $hostName = Get-HostName $c
-        Set-HostApp $c $InstallDir
+        Set-HostApp $c $InstallDir $virtual
         Restart-HostService $hostName
     }
 }
@@ -420,6 +478,13 @@ function Show-NextSteps {
     Write-Info '1. On the phone: install moonlightVRmod, pair it with this PC as usual (host web UI, PIN).'
     Write-Info '2. Long-press the PC in moonlightVRmod and turn VR mode on; pick your viewer (or scan its QR).'
     Write-Info '3. Set the stream resolution to the size SteamVR should render (both eyes side by side).'
+    $t = Get-DisplayTarget
+    if (Test-WantsVirtualDisplay $t) {
+        Write-Info '   Apollo/Vibepollo/Vibeshine: nothing else; the app creates the virtual display itself.'
+        Write-Info '   Sunshine: install a virtual display driver (or a dummy plug) - see "Which monitor" in the guide.'
+    } else {
+        Write-Info "   Display target '$t': make the host capture that same monitor (Sunshine: output_name)."
+    }
     Write-Info "4. Start the '$AppName' app. SteamVR starts once the phone sends poses."
     Write-Info "   Session log: $DataDir\session.log   Bridge log: $DataDir\bridge.log"
     Write-Info "Full guide: $InstallDir\docs\setup.md"
@@ -439,6 +504,16 @@ function Invoke-Check {
         $ok = $LASTEXITCODE -eq 0
         $ErrorActionPreference = 'Stop'
         if ($ok) { Write-Ok "running: $s" } else { Write-Info 'not running (it is started by the streaming app)' }
+    }
+    if (Test-Path $exe) {
+        Write-Step 'Monitors'
+        $ErrorActionPreference = 'Continue'
+        $lines = & $exe --list-displays --config $ini 2>&1
+        $ErrorActionPreference = 'Stop'
+        foreach ($l in $lines) { Write-Info "$l" }
+        if (($lines -join "`n") -match 'duplicating') {
+            Write-Info 'Windows mirrors displays (Win+P "Duplicate"): the driver switches to Extend when VR starts.'
+        }
     }
     $busy = Get-NetUDPEndpoint -LocalPort $Port -ErrorAction SilentlyContinue
     if ($busy) {
@@ -520,7 +595,7 @@ function Invoke-Uninstall {
 # ---- Main ---------------------------------------------------------------------------------
 
 if ($PrintAppJson) {
-    (New-AppEntry $InstallDir $false) | ConvertTo-Json -Depth 8
+    (New-AppEntry $InstallDir $false (Test-WantsVirtualDisplay (Get-DisplayTarget))) | ConvertTo-Json -Depth 8
     return
 }
 

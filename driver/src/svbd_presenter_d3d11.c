@@ -3,9 +3,9 @@
  *
  * SteamVR's compositor renders into texture sets we allocate (shared D3D11
  * textures), submits one layer per frame and calls Present. We draw both
- * eyes side by side into a borderless window that covers the virtual
- * monitor Sunshine captures, then stamp the pose ID of the frame in the
- * top-left corner of the left eye (see docs/pose-mark.md).
+ * eyes side by side into a borderless window that covers the monitor the
+ * host captures (display_target: by default the virtual one), then stamp the pose ID of the frame
+ * in the top-left corner of the left eye (see docs/pose-mark.md).
  *
  * Only the first layer of a frame is drawn: overlays are composited by
  * vrcompositor into the scene layer anyway unless an app asks for a
@@ -26,6 +26,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "svb/display_target.h"
 #include "svb/pose_mark.h"
 #include "svbd.h"
 
@@ -78,6 +79,7 @@ struct svbd_presenter {
     HANDLE window_ready;
     HWND hwnd;
     RECT rect;
+    bool monitor_found; /* rect is the chosen monitor */
 
     IDXGISwapChain1 *swap;
     ID3D11RenderTargetView *rtv_unorm;
@@ -195,34 +197,64 @@ static void free_set(swap_set *set)
 
 /* ---- Window thread ---------------------------------------------------------- */
 
-typedef struct monitor_pick {
-    const svbd_settings *s;
-    int seen;
-    RECT rect;
-    bool found;
-} monitor_pick;
-
-static BOOL CALLBACK on_monitor(HMONITOR mon, HDC dc, LPRECT rect, LPARAM user)
+/* Picks the monitor for the HMD window from display_target (see
+ * svb/display_target.h), switching Windows from Duplicate to Extend first
+ * when allowed. False if no monitor fits: the caller opens a normal window. */
+static bool choose_monitor(const svbd_settings *s, RECT *out)
 {
-    (void)mon;
-    (void)dc;
-    monitor_pick *pick = (monitor_pick *)user;
-    const svbd_settings *s = pick->s;
-    const LONG w = rect->right - rect->left;
-    const LONG h = rect->bottom - rect->top;
-    bool match;
-    if (s->monitor_index >= 0) {
-        match = pick->seen == s->monitor_index;
-    } else {
-        match = (uint32_t)w == 2u * s->eye_width && (uint32_t)h == s->eye_height;
+    svb_display_target t;
+    if (!svb_display_target_parse(s->display_target, &t)) {
+        svbd_log("display_target '%s' not understood: using auto", s->display_target);
+        (void)svb_display_target_parse("auto", &t);
     }
-    pick->seen++;
-    if (match) {
-        pick->rect = *rect;
-        pick->found = true;
-        return FALSE;
+    if (t.kind == SVB_DISPLAY_AUTO && s->monitor_index >= 0) {
+        t.kind = SVB_DISPLAY_INDEX; /* older monitor_index setting */
+        t.index = s->monitor_index;
     }
-    return TRUE;
+    const uint32_t want_w = 2u * s->eye_width;
+    const uint32_t want_h = s->eye_height;
+
+    svb_monitor_info mons[16];
+    bool mirrored = false;
+    int n = svb_display_list(mons, 16, &mirrored);
+    if (mirrored && t.kind != SVB_DISPLAY_PRIMARY) {
+        if (s->extend_desktop) {
+            svbd_log("Windows is duplicating displays: switching to Extend (like Win+P)");
+            if (svb_display_extend(4000)) {
+                n = svb_display_list(mons, 16, &mirrored);
+            } else {
+                svbd_log("could not switch to Extend: press Win+P and choose Extend");
+            }
+        } else {
+            svbd_log("Windows is duplicating displays and extend is off: SteamVR will show on "
+                     "every mirrored screen (Win+P -> Extend to avoid it)");
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        svbd_log("monitor %d: %s '%s' %ux%u at (%ld,%ld)%s%s", i, mons[i].gdi_name,
+                 mons[i].friendly, mons[i].width, mons[i].height, (long)mons[i].x, (long)mons[i].y,
+                 mons[i].primary ? " main" : "", mons[i].is_virtual ? " virtual" : "");
+    }
+    const int i = svb_display_pick(&t, mons, (size_t)n, want_w, want_h);
+    if (i < 0) {
+        svbd_log("no monitor fits display target '%s' (stream %ux%u); see docs/setup.md, "
+                 "\"Which monitor\"",
+                 s->display_target, want_w, want_h);
+        return false;
+    }
+    const svb_monitor_info *m = &mons[i];
+    svbd_log("VR window on monitor %d (%s '%s', target '%s')", i, m->gdi_name, m->friendly,
+             s->display_target);
+    if (m->width != want_w || m->height != want_h) {
+        svbd_log("that monitor is %ux%u, not the stream's %ux%u: the host scales it, the image "
+                 "is softer and the pose mark may not be read. Set the monitor to %ux%u.",
+                 m->width, m->height, want_w, want_h, want_w, want_h);
+    }
+    out->left = m->x;
+    out->top = m->y;
+    out->right = m->x + (LONG)m->width;
+    out->bottom = m->y + (LONG)m->height;
+    return true;
 }
 
 static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -253,21 +285,15 @@ static DWORD WINAPI window_thread(LPVOID arg)
     wc.lpszClassName = L"sunshineVRbridgeHmd";
     (void)RegisterClassW(&wc);
 
-    monitor_pick pick;
-    memset(&pick, 0, sizeof pick);
-    pick.s = &p->s;
-    EnumDisplayMonitors(NULL, NULL, on_monitor, (LPARAM)&pick);
-
     DWORD style;
     DWORD ex = WS_EX_NOACTIVATE;
     RECT r;
-    if (pick.found) {
-        r = pick.rect;
+    if (p->monitor_found) {
+        r = p->rect;
         style = WS_POPUP | WS_VISIBLE;
         ex |= WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
     } else {
-        svbd_log("no monitor of %ux%u found (set monitor_index); using a normal window",
-                 2u * p->s.eye_width, p->s.eye_height);
+        svbd_log("using a normal window instead of a monitor");
         r.left = 100;
         r.top = 100;
         r.right = r.left + (LONG)p->s.eye_width; /* half size */
@@ -460,6 +486,7 @@ svbd_presenter *svbd_presenter_create(const svbd_settings *s, svb_status *status
         *status = SVB_ERR_IO;
         return NULL;
     }
+    p->monitor_found = choose_monitor(&p->s, &p->rect);
     p->window_ready = CreateEventW(NULL, TRUE, FALSE, NULL);
     p->thread = CreateThread(NULL, 0, window_thread, p, 0, NULL);
     if (!p->thread || WaitForSingleObject(p->window_ready, 5000) != WAIT_OBJECT_0 || !p->hwnd ||

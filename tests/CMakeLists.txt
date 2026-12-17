@@ -16,6 +16,7 @@ svb_target_defaults(svb_testutil)
 set(SVB_TESTS
     test_clock_sync
     test_config
+    test_display_target
     test_opentrack
     test_orientation
     test_pose_mark
