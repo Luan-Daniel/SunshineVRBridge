@@ -65,8 +65,9 @@ connect the phone before SteamVR.
 
 ## Prediction and the pose of each frame
 
-There is no pose prediction of our own. By default SteamVR does not predict either
-(`steamvr_prediction` false since 0.2.1): the phone's reprojection corrects the whole latency,
+Decision (Gil, 2026-12-17): prediction and reprojection (timewarp) are done on the phone, in
+moonlightVRmod, both on by default there. The driver does not predict, and by default SteamVR
+does not either (`steamvr_prediction` false since 0.2.1): the phone's reprojection corrects the whole latency,
 and Gil's test (2026-12-17) showed SteamVR's prediction adding visible jitter in slow turns,
 with or without reprojection, while prediction off + reprojection was smooth. With
 `steamvr_prediction` true:

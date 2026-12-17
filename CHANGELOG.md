@@ -6,6 +6,8 @@
   so the video encoder can no longer repeat a stale mark during slow head turns.
   moonlightVRmod PR 7 (commit 8dc2ce7 or later) reads both forms.
 - `svb_posemark decode` and the core reader accept the inverted mark.
+- Prediction and reprojection live on the phone (moonlightVRmod, on by default there); the PC
+  side keeps `steamvr_prediction` false and only reports the exact pose of every frame.
 - Defaults after Gil's tests: `[render] mark_strip = true` (the app hides the seam) and
   `steamvr_prediction = false` (SteamVR's prediction added jitter in slow turns; the phone's
   reprojection alone was smooth).
