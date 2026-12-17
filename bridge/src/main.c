@@ -11,6 +11,7 @@
 #include "config.h"
 #include "log.h"
 #include "net.h"
+#include "svb/display_target.h"
 #include "svb/version.h"
 
 static volatile sig_atomic_t g_stop = 0;
@@ -51,8 +52,47 @@ static void usage(FILE *f)
             "  sunshinevrbridge --stop [--config FILE]                stop a running bridge\n"
             "  sunshinevrbridge --status [--config FILE]              print the bridge status\n"
             "  sunshinevrbridge --print-config                        print the default config\n"
+            "  sunshinevrbridge --list-displays [--config FILE]       monitors and the one\n"
+            "                                                         [display] target picks\n"
             "  sunshinevrbridge --version | --help\n",
             SVB_VERSION_STRING);
+}
+
+/* Lists the monitors and which one [display] target picks for a stream of
+ * the size the phone last sent (or none). Same code as the driver. */
+static int list_displays(const svb_config *cfg)
+{
+    svb_monitor_info mons[16];
+    bool mirrored = false;
+    const int n = svb_display_list(mons, 16, &mirrored);
+    if (n == 0) {
+        printf("no monitor list on this system (Windows only)\n");
+        return EXIT_SUCCESS;
+    }
+    for (int i = 0; i < n; i++) {
+        printf("%d  %-14s %5ux%-5u at (%ld,%ld)%s%s  %s\n", i, mons[i].gdi_name, mons[i].width,
+               mons[i].height, (long)mons[i].x, (long)mons[i].y, mons[i].primary ? "  main" : "",
+               mons[i].is_virtual ? "  virtual" : "", mons[i].friendly);
+    }
+    if (mirrored) {
+        printf("Windows is duplicating displays (Win+P). The driver switches to Extend when\n"
+               "[display] extend is on (it is %s).\n",
+               cfg->display_extend ? "on" : "off");
+    }
+    svb_display_target t;
+    if (!svb_display_target_parse(cfg->display_target, &t)) {
+        printf("[display] target = %s is not valid\n", cfg->display_target);
+        return EXIT_FAILURE;
+    }
+    /* Without a stream size only the kind of monitor counts. */
+    const int pick = svb_display_pick(&t, mons, (size_t)n, 0, 0);
+    if (pick < 0) {
+        printf("[display] target = %s matches no monitor now\n", cfg->display_target);
+    } else {
+        printf("[display] target = %s -> monitor %d (%s)\n", cfg->display_target, pick,
+               mons[pick].gdi_name);
+    }
+    return EXIT_SUCCESS;
 }
 
 static void print_default_config(void)
@@ -93,6 +133,12 @@ static void print_default_config(void)
            "[shared_memory]\n"
            "enabled = true\n"
            "\n"
+           "[display]\n"
+           "; monitor the driver draws on: auto, virtual, primary, secondary, a number or a name\n"
+           "target = auto\n"
+           "; switch Windows from Duplicate to Extend when the target monitor is mirrored\n"
+           "extend = true\n"
+           "\n"
            "[opentrack]\n"
            "enabled = true\n"
            "host = %s\n"
@@ -121,6 +167,7 @@ int main(int argc, char **argv)
     const char *log_level = NULL;
     const char *command = NULL;
     mode m = MODE_RUN;
+    bool want_displays = false;
 
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -137,6 +184,8 @@ int main(int argc, char **argv)
         } else if (strcmp(a, "--status") == 0) {
             m = MODE_COMMAND;
             command = SVB_CMD_STATUS;
+        } else if (strcmp(a, "--list-displays") == 0) {
+            want_displays = true;
         } else if (strcmp(a, "--print-config") == 0) {
             print_default_config();
             return EXIT_SUCCESS;
@@ -162,6 +211,9 @@ int main(int argc, char **argv)
             fprintf(stderr, "%s: %s\n", config_path, err);
             return EXIT_FAILURE;
         }
+    }
+    if (want_displays) {
+        return list_displays(&cfg);
     }
     if (log_level && !svb_log_level_from_str(log_level, &cfg.log_level)) {
         fprintf(stderr, "invalid log level: %s\n", log_level);

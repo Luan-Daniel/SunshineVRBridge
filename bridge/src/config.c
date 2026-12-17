@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "ini.h"
+#include "svb/display_target.h"
 #include "svb/pose_protocol.h"
 
 void svb_config_defaults(svb_config *cfg)
@@ -23,6 +24,8 @@ void svb_config_defaults(svb_config *cfg)
     svb_pose_tracker_config_defaults(&cfg->tracker);
     cfg->prediction_horizon_ms = 0;
     cfg->shm_enabled = true;
+    snprintf(cfg->display_target, sizeof cfg->display_target, "auto");
+    cfg->display_extend = true;
     cfg->opentrack_enabled = true;
     snprintf(cfg->opentrack_host, sizeof cfg->opentrack_host, "127.0.0.1");
     cfg->opentrack_port = 4242;
@@ -161,6 +164,16 @@ static bool apply(svb_config *c, const char *section, const char *name, const ch
     }
     if (KEY("shared_memory", "enabled")) {
         return parse_bool(v, &c->shm_enabled);
+    }
+    if (KEY("display", "target")) {
+        svb_display_target t;
+        if (!svb_display_target_parse(v, &t)) {
+            return false;
+        }
+        return copy_str(c->display_target, sizeof c->display_target, v[0] ? v : "auto");
+    }
+    if (KEY("display", "extend")) {
+        return parse_bool(v, &c->display_extend);
     }
     if (KEY("opentrack", "enabled")) {
         return parse_bool(v, &c->opentrack_enabled);

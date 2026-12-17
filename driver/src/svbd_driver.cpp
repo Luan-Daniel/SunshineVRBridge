@@ -80,7 +80,13 @@ void read_settings(svbd_settings &s)
     s.fov_h_deg = get_f("fov_h_deg", s.fov_h_deg);
     s.fov_v_deg = get_f("fov_v_deg", s.fov_v_deg);
     s.ipd_m = get_f("ipd_m", s.ipd_m);
+    char target[sizeof s.display_target] = {};
+    vs->GetString(kSection, "display_target", target, sizeof target, &err);
+    if (err == vr::VRSettingsError_None && target[0]) {
+        std::snprintf(s.display_target, sizeof s.display_target, "%s", target);
+    }
     s.monitor_index = get_i("monitor_index", s.monitor_index);
+    s.extend_desktop = get_b("extend_desktop", s.extend_desktop);
     s.direct_mode = get_b("direct_mode", s.direct_mode);
     s.pose_mark = get_b("pose_mark", s.pose_mark);
     const int32_t cell = get_i("mark_cell_px", static_cast<int32_t>(s.mark_cell_px));
@@ -148,6 +154,11 @@ class Hmd final : public vr::ITrackedDeviceServerDriver,
             svbd_log("using display info from the phone: %ux%u per eye @ %.1f Hz",
                      settings_.eye_width, settings_.eye_height,
                      static_cast<double>(settings_.refresh_hz));
+        }
+        if (svbd_settings_apply_display_options(&settings_,
+                                                svbd_tracking_shared_block(tracking_))) {
+            svbd_log("display target from the bridge: %s (extend %s)", settings_.display_target,
+                     settings_.extend_desktop ? "on" : "off");
         }
 
         if (settings_.direct_mode) {

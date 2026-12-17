@@ -4,6 +4,8 @@
 add_library(svbcore STATIC
     src/clock.c
     src/clock_sync.c
+    src/display_target.c
+    src/display_platform.c
     src/pose_tracker.c
     src/orientation.c
     src/pose_mark.c
@@ -30,6 +32,10 @@ if(NOT MSVC)
 endif()
 
 svb_target_defaults(svbcore)
+
+if(WIN32)
+    target_link_libraries(svbcore PUBLIC user32) # monitor list (display_platform.c)
+endif()
 
 if(UNIX AND NOT APPLE)
     find_library(SVB_LIBRT rt)

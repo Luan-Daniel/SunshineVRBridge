@@ -43,7 +43,9 @@ void svbd_settings_defaults(svbd_settings *s)
     s->fov_h_deg = 90.0f;
     s->fov_v_deg = 90.0f;
     s->ipd_m = 0.063f;
+    (void)snprintf(s->display_target, sizeof s->display_target, "%s", "auto");
     s->monitor_index = -1;
+    s->extend_desktop = true;
     s->direct_mode = true;
     s->pose_mark = true;
     s->mark_cell_px = 16;
@@ -59,6 +61,21 @@ static float tan_half_deg(float deg)
 static float atan_deg(float t)
 {
     return atanf(t) * 180.0f / 3.14159265f;
+}
+
+bool svbd_settings_apply_display_options(svbd_settings *s, const void *shared_block)
+{
+    if (!shared_block) {
+        return false;
+    }
+    char target[sizeof s->display_target];
+    bool extend = true;
+    if (!svb_shared_read_display_options(shared_block, target, sizeof target, &extend)) {
+        return false;
+    }
+    (void)snprintf(s->display_target, sizeof s->display_target, "%s", target);
+    s->extend_desktop = extend;
+    return true;
 }
 
 bool svbd_settings_apply_display_info(svbd_settings *s, const void *shared_block)

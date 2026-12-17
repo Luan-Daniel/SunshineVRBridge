@@ -85,7 +85,26 @@ static void test_errors(void **state)
     assert_int_equal(svb_config_load_string(&c, "[filter]\nbeta = abc\n", err, sizeof err),
                      SVB_ERR_CONFIG);
 
+    svb_config_defaults(&c);
+    assert_int_equal(svb_config_load_string(&c, "[display]\ntarget = 99999\n", err, sizeof err),
+                     SVB_ERR_CONFIG);
+
     assert_int_equal(svb_config_load(&c, "/nonexistent/svb.ini", err, sizeof err), SVB_ERR_IO);
+}
+
+static void test_display(void **state)
+{
+    (void)state;
+    svb_config c;
+    svb_config_defaults(&c);
+    assert_string_equal(c.display_target, "auto");
+    assert_true(c.display_extend);
+    char err[128];
+    assert_int_equal(svb_config_load_string(
+                         &c, "[display]\ntarget = \\\\.\\DISPLAY2\nextend = no\n", err, sizeof err),
+                     SVB_OK);
+    assert_string_equal(c.display_target, "\\\\.\\DISPLAY2");
+    assert_false(c.display_extend);
 }
 
 static void test_shipped_config_loads(void **state)
@@ -106,6 +125,7 @@ int main(void)
         cmocka_unit_test(test_defaults),
         cmocka_unit_test(test_load),
         cmocka_unit_test(test_errors),
+        cmocka_unit_test(test_display),
         cmocka_unit_test(test_shipped_config_loads),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);

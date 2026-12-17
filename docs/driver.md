@@ -46,7 +46,9 @@ override in `steamvr.vrsettings`):
 | `refresh_hz` | 60 | refresh rate of the virtual monitor |
 | `fov_h_deg`, `fov_v_deg` | 90, 90 | symmetric field of view per eye |
 | `ipd_m` | 0.063 | |
-| `monitor_index` | -1 | virtual monitor; -1 = the one whose size is exactly `2*eye_width x eye_height` |
+| `display_target` | auto | monitor to draw on: `auto`, `virtual`, `primary`, `secondary`, a number or a name ([setup.md](setup.md) section 3). The bridge's `[display] target` wins while it runs. |
+| `monitor_index` | -1 | older form: with `display_target` auto, n >= 0 picks the n-th monitor |
+| `extend_desktop` | true | switch Windows from Duplicate to Extend when the target is mirrored (bridge: `[display] extend`) |
 | `direct_mode` | true | draw the frames ourselves (Windows); false = SteamVR's own window (extended mode) |
 | `pose_mark` | true | stamp the pose ID in the top-left corner of the left eye |
 | `mark_cell_px` | 16 | pose mark cell size (12 x 4 cells) |
@@ -86,6 +88,11 @@ reprojects: it corrects the whole latency on its side.
 - The device is created on the first GPU and its LUID is given to SteamVR, so the
   compositor renders on the same GPU.
 
+The monitor is chosen in `svb_display_pick` (core, unit tested) from the list
+`svb_display_list` gets from Windows (`EnumDisplayMonitors` plus `QueryDisplayConfig` for the
+monitor names, indirect/virtual outputs and mirrored screens). Mirrored screens are switched
+to Extend with `SetDisplayConfig(SDC_TOPOLOGY_EXTEND)` before the window opens.
+
 If anything fails (no monitor found is not a failure: it opens a normal window and logs it),
 the driver falls back to extended mode.
 
@@ -99,4 +106,7 @@ the driver falls back to extended mode.
 - Pose ID match rate: `DebugRequest` (via the SteamVR web console) returns
   `frames N, matched M`; M should be close to N.
 - The GPU choice on laptops with two GPUs, and with an IddCx virtual display.
+- SudoVDA and Virtual Display Driver report an indirect output technology (so `virtual`
+  finds them); switching Duplicate to Extend from inside vrserver works and keeps the
+  virtual display's mode.
 - Extended mode on Windows (direct_mode = false) as the fallback.

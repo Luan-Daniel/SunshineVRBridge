@@ -42,11 +42,15 @@ typedef struct svbd_settings {
     float fov_h_deg;
     float fov_v_deg;
     float ipd_m;
-    /* Where the stream is captured: the virtual monitor. monitor_index -1
-     * picks the monitor whose size is exactly 2*eye_width x eye_height. */
+    /* Monitor the frames are shown on (the one the host captures):
+     * svb_display_target_parse text. The bridge's [display] target wins
+     * when it is running. monitor_index >= 0 with target "auto" is the
+     * older way to name the n-th monitor. */
+    char display_target[32];
     int32_t monitor_index;
-    bool direct_mode; /* false: let the SteamVR compositor draw (extended mode) */
-    bool pose_mark;   /* stamp the pose ID in the top-left corner of the left eye */
+    bool extend_desktop; /* switch Windows from Duplicate to Extend when needed */
+    bool direct_mode;    /* false: let the SteamVR compositor draw (extended mode) */
+    bool pose_mark;      /* stamp the pose ID in the top-left corner of the left eye */
     uint32_t mark_cell_px;
     int32_t prediction_ms; /* 0: report the newest sample as is (see docs/driver.md) */
     int32_t stale_ms;      /* older poses mark the HMD as "running out of range" */
@@ -56,6 +60,10 @@ void svbd_settings_defaults(svbd_settings *s);
 
 /* Overrides from the client's display info (protocol v1), if the bridge has it. */
 bool svbd_settings_apply_display_info(svbd_settings *s, const void *shared_block);
+
+/* Overrides display_target and extend_desktop with the bridge's [display]
+ * options, if it published them. */
+bool svbd_settings_apply_display_options(svbd_settings *s, const void *shared_block);
 
 /* ---- Display geometry ------------------------------------------------------ */
 

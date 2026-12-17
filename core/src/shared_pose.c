@@ -1,5 +1,6 @@
 #include "svb/shared_pose.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "svb/atomics.h"
@@ -178,4 +179,32 @@ bool svb_shared_read_display(const svb_shared_block *b, svb_display_state *out)
         }
     }
     return false;
+}
+
+void svb_shared_write_display_options(svb_shared_block *b, const char *target, bool extend)
+{
+    char buf[sizeof b->display_target];
+    memset(buf, 0, sizeof buf);
+    (void)snprintf(buf, sizeof buf, "%s", target ? target : "");
+    memcpy(b->display_target, buf, sizeof buf);
+    svb_fence_release();
+    svb_store_release_u32(&b->display_flags,
+                          SVB_DISPLAY_OPT_SET | (extend ? SVB_DISPLAY_OPT_EXTEND : 0u));
+}
+
+bool svb_shared_read_display_options(const svb_shared_block *b, char *target, size_t target_cap,
+                                     bool *extend)
+{
+    const uint32_t flags = svb_load_acquire_u32(&b->display_flags);
+    if (!(flags & SVB_DISPLAY_OPT_SET) || target_cap == 0) {
+        return false;
+    }
+    char buf[sizeof b->display_target];
+    memcpy(buf, b->display_target, sizeof buf);
+    buf[sizeof buf - 1] = '\0';
+    (void)snprintf(target, target_cap, "%s", buf);
+    if (extend) {
+        *extend = (flags & SVB_DISPLAY_OPT_EXTEND) != 0;
+    }
+    return true;
 }
