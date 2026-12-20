@@ -5,7 +5,8 @@
 First release with downloadable packages. No change in the bridge or driver behaviour.
 
 - Release packages on GitHub Releases: `sunshinevrbridge-<version>-windows-x64.zip` and
-  `-linux-x64.tar.gz`, built and tested by the new release workflow.
+  `-linux-x64.tar.gz`, built and tested by the new release workflow. Merging a version bump to
+  `main` creates and publishes the release by itself.
 - New README for users (what it is, how the projects fit, quick start, version table, credits)
   and a developer guide (`docs/development.md`) with building, layout, code rules and the
   release steps.

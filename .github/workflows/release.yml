@@ -1,10 +1,16 @@
 name: Release
 
 # Builds the user packages and attaches them to a GitHub release.
-# Publish a release with tag vX.Y.Z (X.Y.Z = VERSION in CMakeLists.txt), or run this by hand
-# for an existing tag. See docs/development.md, "Releases".
+#
+# - Push to main: if there is no release vX.Y.Z yet for VERSION in CMakeLists.txt, creates it
+#   (notes = that version's CHANGELOG.md entry), builds, attaches the packages and publishes it.
+#   Merging a version bump is all a release needs.
+# - A release published by hand, or a manual run for an existing tag, rebuilds and re-attaches.
+# See docs/development.md, "Releases".
 
 on:
+  push:
+    branches: [main]
   release:
     types: [published]
   workflow_dispatch:
@@ -16,37 +22,95 @@ on:
 permissions:
   contents: write
 
-env:
-  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  package:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-2022
-            preset: windows-msvc
-            platform: windows-x64
-          - os: ubuntu-24.04
-            preset: linux-release
-            platform: linux-x64
-    runs-on: ${{ matrix.os }}
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      ref: ${{ steps.plan.outputs.ref }}
+      build: ${{ steps.plan.outputs.build }}
+      publish: ${{ steps.plan.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ github.event.release.tag_name || inputs.tag || github.sha }}
 
-      - name: Check tag against CMakeLists.txt
-        shell: bash
+      - name: Plan
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: |
           version=$(sed -n 's/^ *VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt | head -n1)
-          echo "CMake version: $version, tag: $TAG"
-          if [ "v$version" != "$TAG" ]; then
-            echo "::error::Tag $TAG does not match VERSION $version in CMakeLists.txt"
+          tag="v$version"
+          if [ -n "$EVENT_TAG" ]; then
+            if [ "$EVENT_TAG" != "$tag" ]; then
+              echo "::error::Tag $EVENT_TAG does not match VERSION $version in CMakeLists.txt"
+              exit 1
+            fi
+            { echo "tag=$tag"; echo "ref=$tag"; echo "build=true"; echo "publish=false"; } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          draft=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || true)
+          if [ "$draft" = "false" ]; then
+            echo "Release $tag already exists: nothing to do."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          elif [ "$draft" = "true" ]; then
+            echo "Removing the draft $tag left by a failed run."
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes
+          fi
+          # Notes: the CHANGELOG.md entry of this version (from its heading to the next one).
+          awk -v v="$version" '
+            /^## / { if (found) exit; if (index($0, "## " v " ") == 1 || $0 == "## " v) { found = 1; next } }
+            found { print }
+          ' CHANGELOG.md > entry.md
+          if [ ! -s entry.md ]; then
+            echo "::error::CHANGELOG.md has no entry for $version"
             exit 1
           fi
-          echo "VERSION=$version" >> "$GITHUB_ENV"
+          {
+            echo "SunshineVRBridge is the PC half of the phone-as-VR-headset setup: it receives the head pose from [moonlightVRmod](https://github.com/Luan-Daniel/moonlightVRmod) and gives it to SteamVR, while the video goes through Sunshine / Apollo / Vibeshine as usual."
+            echo
+            echo "**Download** \`sunshinevrbridge-$version-windows-x64.zip\` (Windows) or \`sunshinevrbridge-$version-linux-x64.tar.gz\` (Linux) below, extract it and run \`setup.cmd\` (Windows) or \`scripts/setup.sh\` (Linux). Then follow the [setup guide](https://github.com/$GITHUB_REPOSITORY/blob/$tag/docs/setup.md); the [README](https://github.com/$GITHUB_REPOSITORY/blob/$tag/README.md#which-versions-go-together) lists which moonlightVRmod versions go with it."
+            echo
+            echo "## Changes in $version"
+            cat entry.md
+            echo
+            echo "Full history: [CHANGELOG.md](https://github.com/$GITHUB_REPOSITORY/blob/$tag/CHANGELOG.md)"
+          } > notes.md
+          prerelease=()
+          case "$version" in 0.*) prerelease=(--prerelease) ;; esac
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+            --title "SunshineVRBridge $version" --notes-file notes.md "${prerelease[@]}"
+          { echo "tag=$tag"; echo "ref=$GITHUB_SHA"; echo "build=true"; echo "publish=true"; } >> "$GITHUB_OUTPUT"
+
+  package:
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: windows-2022
+            platform: windows-x64
+          - os: ubuntu-24.04
+            platform: linux-x64
+    runs-on: ${{ matrix.os }}
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+
+      - name: Version
+        shell: bash
+        run: echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
 
       - name: Install tools (Linux)
         if: runner.os == 'Linux'
@@ -101,3 +165,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$TAG" "$ASSET" --clobber --repo "$GITHUB_REPOSITORY"
+
+  publish:
+    needs: [prepare, package]
+    if: needs.prepare.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Publish the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: gh release edit "$TAG" --draft=false --repo "$GITHUB_REPOSITORY"

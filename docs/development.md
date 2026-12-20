@@ -126,11 +126,13 @@ vectors in its unit tests.
 
 1. Bump `VERSION` in `CMakeLists.txt` and `version` in `vcpkg.json`, and add the entry to
    [CHANGELOG.md](../CHANGELOG.md) (newest first, heading `## X.Y.Z (YYYY-MM-DD)`).
-2. Merge to `main`.
-3. Publish a GitHub release with tag `vX.Y.Z` on that commit, with the changelog entry as notes.
-   The [release workflow](../.github/workflows/release.yml) then builds Windows (MSVC) and Linux
-   and attaches `sunshinevrbridge-X.Y.Z-windows-x64.zip` and
-   `sunshinevrbridge-X.Y.Z-linux-x64.tar.gz`. It refuses to run if the tag and
-   `CMakeLists.txt` disagree. It can also be run by hand (Actions → Release → Run workflow)
-   for an existing tag.
-4. Update the version table in the [README](../README.md) if the protocol changed.
+2. Update the version table in the [README](../README.md) if the protocol changed.
+3. Merge to `main`. That is all: the [release workflow](../.github/workflows/release.yml) sees
+   that there is no release `vX.Y.Z` yet, creates it with the changelog entry as notes (marked
+   pre-release while the version is 0.x), builds and tests Windows (MSVC) and Linux, attaches
+   `sunshinevrbridge-X.Y.Z-windows-x64.zip` and `sunshinevrbridge-X.Y.Z-linux-x64.tar.gz`, and
+   publishes it. Pushes that do not change the version do nothing.
+
+A release can also be published by hand with tag `vX.Y.Z`, or the workflow run by hand
+(Actions → Release → Run workflow) for an existing tag: both rebuild and re-attach the packages.
+The workflow refuses a tag that disagrees with `CMakeLists.txt`.
