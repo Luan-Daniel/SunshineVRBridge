@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.2 (2026-12-20)
+
+First release with downloadable packages. No change in the bridge or driver behaviour.
+
+- Release packages on GitHub Releases: `sunshinevrbridge-<version>-windows-x64.zip` and
+  `-linux-x64.tar.gz`, built and tested by the new release workflow.
+- New README for users (what it is, how the projects fit, quick start, version table, credits)
+  and a developer guide (`docs/development.md`) with building, layout, code rules and the
+  release steps.
+- Setup guide and driver docs point to the release packages and moonlightVRmod's releases.
+- `vcpkg.json` version follows the project version.
+
 ## 0.2.1 (2026-12-17)
 
 - The driver draws the pose mark inverted on every other frame (`mark_alternate`, default on),

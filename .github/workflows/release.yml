@@ -1,0 +1,103 @@
+name: Release
+
+# Builds the user packages and attaches them to a GitHub release.
+# Publish a release with tag vX.Y.Z (X.Y.Z = VERSION in CMakeLists.txt), or run this by hand
+# for an existing tag. See docs/development.md, "Releases".
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag (vX.Y.Z)
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            preset: windows-msvc
+            platform: windows-x64
+          - os: ubuntu-24.04
+            preset: linux-release
+            platform: linux-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Check tag against CMakeLists.txt
+        shell: bash
+        run: |
+          version=$(sed -n 's/^ *VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt | head -n1)
+          echo "CMake version: $version, tag: $TAG"
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::Tag $TAG does not match VERSION $version in CMakeLists.txt"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Install tools (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Build and test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          git clone https://github.com/microsoft/vcpkg.git "$env:RUNNER_TEMP\vcpkg"
+          & "$env:RUNNER_TEMP\vcpkg\bootstrap-vcpkg.bat" -disableMetrics
+          $env:VCPKG_ROOT = "$env:RUNNER_TEMP\vcpkg"
+          cmake --preset windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          cmake --build --preset windows-msvc-release
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          ctest --test-dir build/windows-msvc -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          cmake --install build/windows-msvc --config Release --prefix dist
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Build and test (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          git clone https://github.com/microsoft/vcpkg.git "$RUNNER_TEMP/vcpkg"
+          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          export VCPKG_ROOT="$RUNNER_TEMP/vcpkg"
+          cmake --preset linux-release
+          cmake --build --preset linux-release
+          ctest --test-dir build/linux-release --output-on-failure
+          cmake --install build/linux-release --prefix dist
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $name = "sunshinevrbridge-$env:VERSION-${{ matrix.platform }}"
+          Rename-Item dist $name
+          Compress-Archive -Path $name -DestinationPath "$name.zip"
+          "ASSET=$name.zip" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          name="sunshinevrbridge-$VERSION-${{ matrix.platform }}"
+          mv dist "$name"
+          tar -czf "$name.tar.gz" "$name"
+          echo "ASSET=$name.tar.gz" >> "$GITHUB_ENV"
+
+      - name: Attach to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" "$ASSET" --clobber --repo "$GITHUB_REPOSITORY"

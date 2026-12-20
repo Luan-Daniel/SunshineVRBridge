@@ -4,8 +4,10 @@ How to go from nothing to a VR session: a PC with a Sunshine-family streaming ho
 and an Android phone in a VR viewer running **moonlightVRmod**. The setup script does almost
 all of it; every step is also described by hand at the end, for hosts the script does not know.
 
-> Status: nothing has been tried with SteamVR or a real phone yet (see [driver.md](driver.md)).
-> Expect rough edges and report what you see in the session and bridge logs.
+> Status: early test builds. Tested on Windows with SteamVR and a real phone on a few setups
+> only (open items in [driver.md](driver.md#to-check-on-the-first-real-run)). Expect rough
+> edges and report what you see in the session and bridge logs in
+> [Issues](https://github.com/Luan-Daniel/SunshineVRBridge/issues).
 
 ## 1. What you need
 
@@ -14,8 +16,8 @@ all of it; every step is also described by hand at the end, for hosts the script
 | PC | Windows 10/11 (main target) or Linux (bridge and extended mode only, see [linux.md](linux.md)) |
 | PC | [Steam](https://store.steampowered.com/) with **SteamVR** installed and started once |
 | PC | A streaming host: Apollo, Vibepollo, Vibeshine or Sunshine (table below) |
-| PC | The sunshineVRbridge package (CI artifact `sunshinevrbridge-windows` / `-linux`, or build it, section 8) |
-| Phone | Android with a gyroscope, **moonlightVRmod** installed (CI artifact `apks` of the moonlightVRmod repo) |
+| PC | The SunshineVRBridge package from [Releases](https://github.com/Luan-Daniel/SunshineVRBridge/releases) (`sunshinevrbridge-<version>-windows-x64.zip` or `-linux-x64.tar.gz`), or build it (section 8) |
+| Phone | Android with a gyroscope, **[moonlightVRmod](https://github.com/Luan-Daniel/moonlightVRmod)** installed (APK from its [Releases](https://github.com/Luan-Daniel/moonlightVRmod/releases)) |
 | Phone | A VR viewer (Cardboard or similar); its QR code helps |
 | Network | Phone and PC on the same local network (5 GHz Wi-Fi or better) |
 
@@ -166,7 +168,8 @@ The driver runs in extended mode (SteamVR's own window, see [linux.md](linux.md)
 
 ## 4. Set up the phone
 
-1. Install moonlightVRmod (debug builds install next to the official Moonlight).
+1. Install moonlightVRmod from its [Releases](https://github.com/Luan-Daniel/moonlightVRmod/releases)
+   (it installs next to the official Moonlight, as **Moonlight VR**).
 2. Add and pair the PC as usual.
 3. Long-press the PC and choose **VR mode**. It is remembered per PC.
 4. In **Settings → VR mode**:

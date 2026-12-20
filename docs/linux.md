@@ -10,7 +10,7 @@ target), but every piece is written so Linux is a build away, not a port.
 | `svbcore`, `sunshinevrbridge`, tools | Builds and runs; CI runs all tests under ASan/UBSan and the fuzzers |
 | Shared memory | POSIX `shm_open` (`/sunshineVRbridge-pose-v1`), same layout and seqlock as Windows |
 | Clock | `CLOCK_MONOTONIC` (Windows: QPC). Both processes on one machine share it |
-| `driver_sunshinevr.so` | Builds (CI artifact), loads, reports poses. **Extended mode only**: SteamVR's compositor draws into its own window, so no pose mark and no reprojection by pose ID yet |
+| `driver_sunshinevr.so` | Builds (in the Linux release package), loads, reports poses. **Extended mode only**: SteamVR's compositor draws into its own window, so no pose mark and no reprojection by pose ID yet |
 | OpenTrack output (M1 path) | Works, but VRto3D is Windows only; on Linux use our driver |
 
 ## Rules that keep it portable
