@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(sunshineVRbridge
-    VERSION 0.2.1
+    VERSION 0.2.2
     DESCRIPTION "Pose bridge between moonlightVRmod / SlimeVR-protocol clients and SteamVR"
     LANGUAGES C)
 
@@ -40,7 +40,7 @@ endif()
 # ---- Release package ------------------------------------------------------------
 # cmake --install <build> [--config Release] --prefix <dir> lays out what users unpack:
 #   bin/ etc/ sunshinevr/ scripts/ docs/ LICENSE README.md (+ setup.cmd on Windows)
-install(FILES LICENSE README.md DESTINATION .)
+install(FILES LICENSE README.md CHANGELOG.md DESTINATION .)
 install(DIRECTORY docs/ DESTINATION docs)
 if(WIN32)
     install(FILES scripts/windows/setup.ps1 scripts/windows/vr-session.ps1 DESTINATION scripts)

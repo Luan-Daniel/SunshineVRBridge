@@ -1,136 +1,132 @@
-# sunshineVRbridge
+# SunshineVRBridge
 
-Pose bridge for the phone-as-HMD VR mode on top of Sunshine / Apollo / Vibeshine. It receives
-head rotation from **moonlightVRmod** (the VR fork of Moonlight for Android) or any client that
-speaks the SlimeVR UDP protocol (OwoTrack, SlimeVR trackers) and hands it to SteamVR.
+[![CI](https://github.com/Luan-Daniel/SunshineVRBridge/actions/workflows/ci.yml/badge.svg)](https://github.com/Luan-Daniel/SunshineVRBridge/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/Luan-Daniel/SunshineVRBridge?include_prereleases&sort=semver)](https://github.com/Luan-Daniel/SunshineVRBridge/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Status: bridge **phases P1–P3** and OpenVR driver **phases D0–D1**
-(see the [roadmap](https://claude.ai/artifact/9C6QLAKD6fd1xt5P6yhnG7)). Windows first; Linux
-builds and runs everything except the driver's direct mode (see [docs/linux.md](docs/linux.md)).
-Nothing has been tried with SteamVR or a real phone yet.
+**Use an Android phone in a cheap VR viewer as a SteamVR headset, streamed from your own PC
+with open source tools.** SunshineVRBridge is the PC half: it takes the head rotation from the
+phone, gives it to SteamVR as a headset, and tells the phone which pose each frame was drawn
+with, so the phone can correct the image for your latest head movement (reprojection).
 
-| Piece | Phase | What works |
+The video itself goes through an ordinary game streaming host (Sunshine, Apollo, Vibeshine),
+unchanged. The phone half is **[moonlightVRmod](https://github.com/Luan-Daniel/moonlightVRmod)**,
+a VR fork of Moonlight for Android.
+
+> **Status: early test builds (0.x).** First tests on Windows with SteamVR and a real phone
+> (direct mode, reprojection on the phone) went well, but only a few setups have been tried, so
+> expect rough edges. Linux runs the bridge and the driver in extended mode only. Reports are
+> welcome in [Issues](https://github.com/Luan-Daniel/SunshineVRBridge/issues).
+
+**Quick links:** [Download](https://github.com/Luan-Daniel/SunshineVRBridge/releases) ·
+[Setup guide](docs/setup.md) · [Troubleshooting](docs/setup.md#9-troubleshooting) ·
+[Changelog](CHANGELOG.md) · [Phone app](https://github.com/Luan-Daniel/moonlightVRmod) ·
+[Developer guide](docs/development.md)
+
+## How the pieces fit
+
+| Project | Runs on | Role |
 |---|---|---|
-| `sunshinevrbridge` | P1–P3 | SlimeVR protocol server with the extensions, one active pose source with failover, recenter, clock sync (min-RTT filter), optional One Euro filter, angular velocity and prediction, per-client stats (rate, loss, latency, jitter, RTT), DISPLAY_INFO, shared memory for the driver, OpenTrack UDP output for VRto3D, INI config, control commands |
-| `driver_sunshinevr` | D1 | SteamVR HMD driver: reads poses from the shared memory, direct mode on Windows (D3D11: draws both eyes on the virtual monitor and stamps the pose ID of each frame), extended mode elsewhere. C core + thin C++ layer |
-| `svb_posemark` | D0 | Pose mark prototype window and frame decoder for the M3 measurement |
-| `svb_simclient` | tool | Fake moonlightVRmod / OwoTrack client |
-| `svb_shmdump` | tool | Prints what the bridge publishes in the shared memory |
-| `svbcore` | shared | Protocol codec, quaternion math, orientation, clock sync, pose tracker, shared memory, pose mark. Plain C17, no dependencies |
-
-## How it fits
+| [Sunshine](https://github.com/LizardByte/Sunshine), [Apollo](https://github.com/ClassicOldSong/Apollo), [Vibeshine / Vibepollo](https://github.com/Nonary/vibeshine) | PC | Streaming host: captures the monitor where SteamVR draws and streams it as video. Used as is, no changes. |
+| **SunshineVRBridge** (this repo) | PC | Receives the head pose, feeds SteamVR through its own driver, starts and stops the VR session as one app of the host. |
+| [moonlightVRmod](https://github.com/Luan-Daniel/moonlightVRmod) | Android | Plays the stream split for both lenses, sends the head pose to the bridge, reprojects each frame with the latest pose. |
+| [SteamVR](https://store.steampowered.com/app/250820/SteamVR/) | PC | Runs the VR games and sees the phone as a headset. |
 
 ```
-M1:  phone --UDP 6970--> sunshinevrbridge --UDP 4242, OpenTrack--> VRto3D (SteamVR driver)
-M4:  phone --UDP 6970--> sunshinevrbridge --shared memory--> driver_sunshinevr (SteamVR driver)
-     <---------- video from Sunshine/Apollo/Vibeshine (virtual monitor), unchanged -----------
+          head pose (UDP 6970)                    shared memory
+  phone ───────────────────────────► bridge ────────────────────► SteamVR driver
+moonlightVRmod ◄─ which pose each frame used ─┘                   (draws both eyes on a
+    ▲                                                              virtual monitor)
+    │                video (Moonlight protocol, unchanged)                │
+    └────────────── Sunshine / Apollo / Vibeshine ◄── captures ───────────┘
 ```
 
-Both outputs can run at the same time. VRto3D needs `"use_open_track": true` and
-`"open_track_port": 4242`. Our driver is described in [docs/driver.md](docs/driver.md).
+Controllers and body tracking connect to the PC with the tools that already do it well
+(SlimeVR, PSMoveServiceEx, ...). The bridge also accepts plain SlimeVR UDP clients such as
+OwoTrack, and can feed [VRto3D](https://github.com/oneup03/VRto3D) over OpenTrack instead of
+its own driver.
 
-## Setting it up
+## Get started
 
-**[docs/setup.md](docs/setup.md)** is the step-by-step guide for Apollo, Vibepollo, Vibeshine,
-Sunshine and other forks, phone included. In short: extract the package and run
-`setup.cmd` (Windows) or `scripts/setup.sh` (Linux). It installs the bridge, registers the
-SteamVR driver, opens the firewall port and adds a **VR (SteamVR)** app to every streaming host
-it finds; `-Check` / `--check` reports what is missing.
+1. **PC:** install a streaming host (Apollo, Vibepollo or Vibeshine is easiest on Windows) and
+   SteamVR. Start SteamVR once.
+2. **PC:** download `sunshinevrbridge-<version>-windows-x64.zip` from
+   [Releases](https://github.com/Luan-Daniel/SunshineVRBridge/releases), extract it somewhere
+   permanent and double-click **`setup.cmd`**. It installs the bridge, registers the SteamVR
+   driver, opens the firewall port and adds a **VR (SteamVR)** app to your host.
+   On Linux, extract the `.tar.gz` and run `scripts/setup.sh`.
+3. **Phone:** install moonlightVRmod from its
+   [releases](https://github.com/Luan-Daniel/moonlightVRmod/releases), pair it with the host,
+   long-press the PC and turn on **VR mode**, then import your viewer's QR code in
+   **Settings → VR mode**.
+4. Start **VR (SteamVR)** from the app and put the phone in the viewer. Volume up recenters.
 
-## Building
+The [setup guide](docs/setup.md) covers each host, the right monitor setup, the phone settings
+and a troubleshooting table. `setup.cmd -Check` (or `scripts/setup.sh --check`) reports what
+is missing.
 
-Requirements: CMake 3.25+, a C17 compiler (MSVC 2022, GCC 11+ or Clang 14+), a C++17 compiler
-for the driver's OpenVR layer, and [vcpkg](https://github.com/microsoft/vcpkg) with
-`VCPKG_ROOT` set. The programs have no third-party dependencies; vcpkg only brings cmocka for
-the tests. The driver needs only `openvr_driver.h`, vendored in `third_party/openvr`
-(BSD-3-Clause). The SteamVR driver folder is laid out in `<build>/sunshinevr/`.
+### Which versions go together
 
-Windows (Visual Studio 2022):
+| SunshineVRBridge | moonlightVRmod | Protocol |
+|---|---|---|
+| 0.2.1 and later (0.2.2 recommended) | 0.1.0 and later | v2 (RENDER_INFO, FRAME_POSE, alternating pose mark) |
 
-```bat
-cmake --preset windows-msvc
-cmake --build --preset windows-msvc-release
-ctest --preset windows-msvc
-```
+Older or newer pairs still connect (unknown packets are ignored), but reprojection needs both
+sides at protocol v2.
 
-Linux:
+## Documentation
 
-```sh
-cmake --preset linux-debug          # ASan + UBSan
-cmake --build --preset linux-debug
-ctest --preset linux-debug
-```
+| For | Document |
+|---|---|
+| Users | [Setup guide](docs/setup.md): install, hosts, monitor, phone, ports, field of view, troubleshooting |
+| Users | [SteamVR driver](docs/driver.md): settings, direct mode, reading the SteamVR log |
+| Users | [Linux](docs/linux.md): what works on Linux today |
+| Users | [Changelog](CHANGELOG.md) |
+| Developers | [Developer guide](docs/development.md): building, testing, code layout and rules, releases |
+| Developers | [Pose protocol](docs/protocol.md) (shared with moonlightVRmod) and [test vectors](protocol/test-vectors.txt) |
+| Developers | [Pose mark](docs/pose-mark.md): how each frame carries its pose ID |
+| Phone side | [moonlightVRmod VR mode docs](https://github.com/Luan-Daniel/moonlightVRmod/blob/master/docs/VR.md) (Portuguese) |
 
-Without tests or vcpkg: `cmake -B build -DSVB_BUILD_TESTS=OFF`. Without the driver (no C++
-compiler): `-DSVB_BUILD_DRIVER=OFF`.
+**Em português:** a ponte recebe a orientação da cabeça do celular (moonlightVRmod) e a entrega
+ao SteamVR como um headset; o vídeo continua indo pelo Sunshine/Apollo/Vibeshine. Baixe o
+pacote em [Releases](https://github.com/Luan-Daniel/SunshineVRBridge/releases), rode
+`setup.cmd` e siga o [guia de instalação](docs/setup.md) (em inglês). A documentação do app,
+em português, está no [moonlightVRmod](https://github.com/Luan-Daniel/moonlightVRmod/blob/master/docs/VR.md).
 
-Fuzzing (clang): `cmake --preset linux-fuzz && cmake --build --preset linux-fuzz`, then run
-`build/linux-fuzz/fuzz/fuzz_protocol` (also `fuzz_session`, `fuzz_pose_mark`).
+## What is in the package
 
-## Running
+| Piece | What it does |
+|---|---|
+| `sunshinevrbridge` | Pose server (SlimeVR UDP protocol + extensions): picks the active client, recenters, syncs clocks, publishes the pose for the driver, optional OpenTrack output for VRto3D, per-client stats |
+| `sunshinevr/` (`driver_sunshinevr`) | SteamVR headset driver: direct mode on Windows (draws both eyes on the streamed monitor and stamps each frame's pose ID), extended mode elsewhere |
+| `setup.cmd`, `scripts/` | Installer, checker and the start/stop session script the host runs |
+| `svb_simclient`, `svb_shmdump`, `svb_posemark` | Test tools: fake phone client, shared memory dump, pose mark checker |
 
-```sh
-sunshinevrbridge --print-config > sunshinevrbridge.ini   # every option with its default
-sunshinevrbridge --config sunshinevrbridge.ini
-```
+## Credits
 
-Control a running bridge (loopback port 6971):
-
-```sh
-sunshinevrbridge --recenter     # also sent by the client's recenter button
-sunshinevrbridge --status
-sunshinevrbridge --stop         # for the Sunshine/Apollo "undo" command
-```
-
-The setup script's **VR (SteamVR)** app runs `scripts/vr-session` with `start` as a detached
-command (bridge, wait for the phone, SteamVR) and `stop` as its undo command; see
-[docs/setup.md](docs/setup.md) to add it by hand.
-
-### Orientation
-
-The client sends the raw Android rotation vector (ENU world). The bridge turns it into an
-OpenVR head pose using `[orientation] mount` (how the phone sits in the viewer;
-`landscape_left` is the usual Cardboard way, phone top to the left) and recenters yaw on the
-first sample, on `--recenter` and on the client's reset-yaw action. If the view turns the wrong
-way in VRto3D, flip `[opentrack] invert_yaw`, `invert_pitch` or `invert_roll`: the OpenTrack
-sign convention still has to be checked against VRto3D on a real setup.
-
-### Testing without a phone
-
-```sh
-sunshinevrbridge &
-svb_simclient --seconds 10 --rate 250        # head turning +-45 deg, with extensions
-svb_simclient --seconds 10 --owo             # OwoTrack-style packets
-svb_shmdump --seconds 5                      # what the driver would read
-```
-
-## Layout
-
-```
-core/       svbcore: protocol, math, orientation, tracking, shared memory, pose mark
-bridge/     sunshinevrbridge
-driver/     src/: OpenVR driver (svbd_*.c core, svbd_driver.cpp), package/: SteamVR files,
-            posemark/: D0 prototype tool
-third_party/openvr_driver.h (vendored)
-tools/      client simulator, shared memory dump, x264 pose mark check
-tests/      cmocka unit tests
-fuzz/       libFuzzer targets
-protocol/   test vectors shared with moonlightVRmod
-docs/       setup.md, protocol.md, pose-mark.md, driver.md, linux.md
-scripts/    setup and session scripts (windows/: PowerShell, linux/: bash)
-config/     sample configuration
-```
-
-## Code rules
-
-C17, warnings as errors (`-Wall -Wextra -Wpedantic -Wconversion ...`, `/W4`), ASan/UBSan in
-debug builds, clang-format and clang-tidy (configs in the repo), no hidden state (each module has a
-context struct with `init`/`destroy`; the only globals are the log sink and the stop flag), errors as `svb_status` return codes, every
-network input treated as untrusted and fuzzed. Platform code stays behind small interfaces
-(`net.c`, `clock.c`, `shm_platform.c`, the driver presenter) so every other file builds
-unchanged on Windows and Linux; CI builds and tests both on every push. C++ only where an
-API demands it (the OpenVR interfaces), with all logic in C.
+- [Moonlight](https://moonlight-stream.org) by Cameron Gutman and contributors, the client
+  moonlightVRmod is built on.
+- [Sunshine](https://github.com/LizardByte/Sunshine) (LizardByte),
+  [Apollo](https://github.com/ClassicOldSong/Apollo) (ClassicOldSong) and
+  [Vibeshine / Vibepollo](https://github.com/Nonary/vibeshine) (Nonary): the streaming hosts.
+- [OpenVR](https://github.com/ValveSoftware/openvr) by Valve: the driver API
+  (`openvr_driver.h` is vendored).
+- [SlimeVR](https://github.com/SlimeVR/SlimeVR-Server) and
+  [OwoTrack](https://github.com/abb128/owoTrackVRSyncMobile): the tracker UDP protocol this
+  bridge speaks, extended for VR.
+- [VRto3D](https://github.com/oneup03/VRto3D) by oneup03: the first SteamVR path (M1).
+- [cmocka](https://cmocka.org) for the unit tests; the One Euro filter by Géry Casiez,
+  Nicolas Roussel and Daniel Vogel.
+- Prior art that showed phone VR streaming works: [ALVR](https://github.com/alvr-org/ALVR),
+  [PhoneVR](https://github.com/PhoneVR-Developers/PhoneVR) and the closed source iVRy.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). `third_party/openvr/openvr_driver.h` is BSD-3-Clause.
+SunshineVRBridge is MIT licensed, see [LICENSE](LICENSE).
+`third_party/openvr/openvr_driver.h` keeps its BSD-3-Clause license
+([third_party/openvr/LICENSE](third_party/openvr/LICENSE)); cmocka (Apache-2.0) is only used to
+build the tests.
+
+The other projects above are separate programs under their own licenses (moonlightVRmod,
+Moonlight and the streaming hosts are GPL-3.0, VRto3D is LGPL-3.0). They talk to the bridge only
+over the network or shared memory, so the bridge's license does not depend on theirs.

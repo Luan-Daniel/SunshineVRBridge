@@ -1,8 +1,8 @@
 # SteamVR driver (`driver_sunshinevr`)
 
 Phase D1. Shows the phone as an HMD in SteamVR, with the head rotation that
-`sunshinevrbridge` publishes in shared memory. Not tried with SteamVR yet: the
-"to check" list at the end is what the first real run has to confirm.
+`sunshinevrbridge` publishes in shared memory. First tests with SteamVR on Windows went
+well; the "to check" list at the end is what still has to be confirmed on more setups.
 
 ## Layout
 
@@ -22,8 +22,8 @@ like vrserver does.
 
 ## Install
 
-The build lays out the driver folder in `<build>/sunshinevr/` (CI artifact:
-`sunshinevr/` in `sunshinevrbridge-windows` / `-linux`). Register it once:
+`setup.cmd` / `setup.sh` registers it for you. By hand: the driver folder is `sunshinevr/` in the
+release package (the build lays it out in `<build>/sunshinevr/`). Register it once:
 
 ```bat
 "C:\Program Files (x86)\Steam\steamapps\common\SteamVR\bin\win64\vrpathreg.exe" adddriver C:\path\to\sunshinevr
